@@ -38,7 +38,9 @@ struct oriel_llama_chat_turn {
     common_chat_parser_params parser;
     std::vector<std::string>  stops;
     std::set<llama_token>     preserved;
-    std::string               text; // generated so far
+    // Generated so far, each token's id beside its text: the parser matches
+    // the template's markers by token (common_chat_input).
+    common_chat_input         input;
     common_chat_msg           msg;  // its last parse
 
     ~oriel_llama_chat_turn() {
@@ -237,8 +239,9 @@ oriel_llama_chat_turn * oriel_llama_chat_begin(oriel_llama_chat * chat, const ch
         // The parser applying the template built reads the reasoning and the
         // tool calls the inputs above asked for (reasoning_format, tools,
         // tool_choice): nothing to switch on here.
-        turn->parser        = common_chat_parser_params(params);
-        turn->parser.parser = params.parser;
+        turn->parser                   = common_chat_parser_params(params);
+        turn->parser.parser            = params.parser;
+        turn->parser.generation_prompt = common_chat_input_tokenize(turn->vocab, params.generation_prompt);
 
         if (prompt) *prompt = dup_string(params.prompt.str());
         return turn;
@@ -265,18 +268,18 @@ llama_token oriel_llama_chat_sample(oriel_llama_chat_turn * turn, llama_context 
 bool oriel_llama_chat_feed(oriel_llama_chat_turn * turn, llama_token tok, char ** reasoning, char ** content) {
     *reasoning = nullptr;
     *content   = nullptr;
-    turn->text += common_token_to_piece(turn->vocab, tok, turn->preserved.count(tok) > 0);
+    turn->input.append(common_token_to_piece(turn->vocab, tok, turn->preserved.count(tok) > 0), tok);
     bool stopped = false;
     for (const auto & stop : turn->stops) {
-        const auto at = turn->text.find(stop);
+        const auto at = turn->input.text.find(stop);
         if (!stop.empty() && at != std::string::npos) {
-            turn->text.resize(at);
+            turn->input.truncate(at);
             stopped = true;
         }
     }
     std::string r, c;
     try {
-        const auto next = common_chat_parse(common_chat_input(turn->text.substr(0, complete_utf8(turn->text))), true, turn->parser);
+        const auto next = common_chat_parse(turn->input.substr(0, complete_utf8(turn->input.text)), true, turn->parser);
         if (!next.empty()) take_diffs(turn, next, r, c);
     } catch (...) {
         // A partial parse can fail mid-structure: the next token retries.
@@ -295,10 +298,10 @@ char * oriel_llama_chat_finish(oriel_llama_chat_turn * turn, char ** reasoning, 
     *content   = nullptr;
     common_chat_msg final_msg;
     try {
-        final_msg = common_chat_parse(common_chat_input(turn->text), false, turn->parser);
+        final_msg = common_chat_parse(turn->input, false, turn->parser);
     } catch (...) {
         final_msg = turn->msg;
-        if (final_msg.empty()) final_msg.content = turn->text;
+        if (final_msg.empty()) final_msg.content = turn->input.text;
     }
     std::string r, c;
     take_diffs(turn, final_msg, r, c);
