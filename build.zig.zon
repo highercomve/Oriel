@@ -37,8 +37,8 @@
             .lazy = true,
         },
         .llama = .{
-            .url = "https://github.com/ggml-org/llama.cpp/archive/792fcf4e7501972b595d3aeeb85153f9926f6aef.tar.gz",
-            .hash = "N-V-__8AAIXX3wpZZiA2LkL-K8heSjV4QilFkJ_I2f_xUVxI",
+            .url = "https://github.com/ggml-org/llama.cpp/archive/c2d2fc6a1066f773b57ff63d4aaec32132240186.tar.gz",
+            .hash = "N-V-__8AAJn_swuTxwhlFQguqFGOOE1LeFLn4fJr477kxatC",
             .lazy = true,
         },
         .whisper = .{

@@ -188,10 +188,9 @@ oriel_llama_chat_turn * oriel_llama_chat_begin(oriel_llama_chat * chat, const ch
         inputs.messages = common_chat_msgs_parse_oaicompat(body.at("messages"));
         if (body.contains("tools") && body.at("tools").is_array()) inputs.tools = common_chat_tools_parse_oaicompat(body.at("tools"));
         if (body.contains("tool_choice")) {
-            const auto & tc  = body.at("tool_choice");
-            // {"type":"function",...}: one function, which the template can't
-            // single out; a call is still required.
-            inputs.tool_choice = tc.is_string() ? common_chat_tool_choice_parse_oaicompat(tc.get<std::string>()) : COMMON_CHAT_TOOL_CHOICE_REQUIRED;
+            // "auto", "none", "required", or {"type":"function",...} (that
+            // one function, required) and {"type":"allowed_tools",...}.
+            inputs.tool_choice = common_chat_tool_choice_parse_oaicompat(body.at("tool_choice"), inputs.tools);
         }
         const auto caps = common_chat_templates_get_caps(chat->tmpls.get());
         inputs.parallel_tool_calls = body.contains("parallel_tool_calls") && body.at("parallel_tool_calls").is_boolean()

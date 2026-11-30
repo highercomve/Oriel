@@ -34,6 +34,13 @@ fn appleWithoutSdk(b: *std.Build, oriel: *std.Build.Module) bool {
     };
 }
 
+/// Whether this ggml tree's ggml.h declares `ggml_prec_set_acc`.
+fn ggmlHasPrecSetAcc(b: *std.Build, ggml_root: std.Build.LazyPath) bool {
+    const header = ggml_root.path(b, "include/ggml.h").getPath(b);
+    const text = std.Io.Dir.cwd().readFileAlloc(b.graph.io, header, b.allocator, .limited(4 << 20)) catch return false;
+    return std.mem.indexOf(u8, text, "ggml_prec_set_acc(") != null;
+}
+
 /// A user error in the build options: a message, not a stack trace.
 fn buildFail(comptime fmt: []const u8, args: anytype) noreturn {
     std.debug.print("error: " ++ fmt ++ "\n", args);
@@ -209,15 +216,18 @@ pub fn addGgml(
     const write_files = b.addWriteFiles();
     _ = write_files.add("ggml-version.h",
         \\#pragma once
-        \\#define GGML_VERSION "0.23.0"
-        \\#define GGML_COMMIT "b10809"
+        \\#define GGML_VERSION "1.1.1"
+        \\#define GGML_COMMIT "b12870"
+        \\#define GGML_VERSION_MAJOR (1)
+        \\#define GGML_VERSION_MINOR (1)
+        \\#define GGML_VERSION_PATCH (1)
         \\
     );
     if (features.llama) {
         _ = write_files.add("llama-version.h",
             \\#pragma once
-            \\#define LLAMA_VERSION "b10809"
-            \\#define LLAMA_COMMIT "64a155d"
+            \\#define LLAMA_VERSION "b12870"
+            \\#define LLAMA_COMMIT "c2d2fc6"
             \\
         );
     }
@@ -229,6 +239,13 @@ pub fn addGgml(
 
     oriel.addIncludePath(ggml_root.path(b, "include"));
     oriel.addIncludePath(ggml_root.path(b, "src"));
+    // llama.cpp's ggml replaced the per-op precision setters with
+    // ggml_prec_set_acc; kokoro.cpp and voice-detect.cpp still call the old
+    // ones (whisper.cpp's older ggml, a whisper-only build, still has them).
+    const prec_compat: []const []const u8 = if (ggmlHasPrecSetAcc(b, ggml_root))
+        &.{ "-Dggml_mul_mat_set_prec=ggml_prec_set_acc", "-Dggml_flash_attn_ext_set_prec=ggml_prec_set_acc" }
+    else
+        &.{};
     oriel.addIncludePath(ggml_root.path(b, "src/ggml-cpu"));
     oriel.addIncludePath(ggml_root.path(b, "src/ggml-cpu/amx"));
 
@@ -466,7 +483,7 @@ pub fn addGgml(
             // espeak-ng is linked statically: without this, speak_lib.h
             // declares its API dllimport on Windows (lld: LNK4217).
             "-DLIBESPEAK_NG_EXPORT",
-        }, darwin }) catch @panic("OOM");
+        }, darwin, prec_compat }) catch @panic("OOM");
 
         // GPU backends: kokoro.cpp's AUTO picks Metal, CUDA, then Vulkan
         // among those compiled in. Metal is in the executable; CUDA and
@@ -565,7 +582,7 @@ pub fn addGgml(
             // can't start without it) check the CPU with this builtin, whose
             // __cpu_model Zig's compiler-rt doesn't have.
             "-D__builtin_cpu_supports(x)=1",
-        }, darwin }) catch @panic("OOM");
+        }, darwin, prec_compat }) catch @panic("OOM");
         // Its private headers are found next to the sources; dr_wav.h is in
         // third_party/.
         oriel.addIncludePath(vd.path("include"));
@@ -712,7 +729,7 @@ fn addVulkanShaders(b: *std.Build, m: *std.Build.Module, ggml_root: std.Build.La
 /// buffers and debug helpers out of it (October 2026). A ggml tree from
 /// before the split (whisper's) doesn't have them.
 fn addVulkanExtraSources(b: *std.Build, m: *std.Build.Module, vk_dir: std.Build.LazyPath, flags: []const []const u8) void {
-    for ([_][]const u8{ "ggml-vulkan-buffers.cpp", "ggml-vulkan-debug.cpp" }) |name| {
+    for ([_][]const u8{ "ggml-vulkan-buffers.cpp", "ggml-vulkan-comm.cpp", "ggml-vulkan-debug.cpp" }) |name| {
         const file = vk_dir.path(b, name);
         std.Io.Dir.cwd().access(b.graph.io, file.getPath(b), .{}) catch continue;
         m.addCSourceFile(.{ .file = file, .flags = flags });
@@ -945,7 +962,6 @@ const mtmd_sources = [_][]const u8{
     "mtmd-image.cpp",
     "mtmd-helper.cpp",
     "mtmd-helper-gen.cpp",
-    "clip.cpp",
     "models/cogvlm.cpp",
     "models/conformer.cpp",
     "models/deepseek4v.cpp",
@@ -999,6 +1015,29 @@ const mtmd_sources = [_][]const u8{
     "models/sensenova-u1.cpp",
     "models/soprano.cpp",
     "models/voxtral-rt.cpp",
+    "mtmd-model.cpp",
+    "mtmd-subcontext.cpp",
+    "mtmd-graph.cpp",
+    "models/chatterbox-gen.cpp",
+    "models/chatterbox-spkenc.cpp",
+    "models/drama3-gen.cpp",
+    "models/fish-s2-gen.cpp",
+    "models/fish-s2-spkenc.cpp",
+    "models/hy-v4.cpp",
+    "models/inkling2v.cpp",
+    "models/kokoro.cpp",
+    "models/magevl.cpp",
+    "models/moshi.cpp",
+    "models/music3-gen.cpp",
+    "models/nemotron-transcribe.cpp",
+    "models/snake-vae.cpp",
+    "models/tiny-voca.cpp",
+    "models/vibevoice-asr.cpp",
+    "models/voxcpm2-gen.cpp",
+    "models/voxcpm2-spkenc.cpp",
+    "models/yue2-gen.cpp",
+    "models/zonos3-gen.cpp",
+    "models/zonos3-spkenc.cpp",
 };
 
 const cuda_sources = [_][]const u8{
@@ -1022,7 +1061,6 @@ const cuda_sources = [_][]const u8{
     "cross-entropy-loss.cu",
     "cumsum.cu",
     "diag.cu",
-    "diagmask.cu",
     "dsv4-hc.cu",
     "fattn.cu",
     "fattn-tile.cu",
@@ -1070,39 +1108,39 @@ const cuda_sources = [_][]const u8{
     "unary.cu",
     "upscale.cu",
     "wkv.cu",
-    "template-instances/fattn-mma-f16-instance-ncols1_16-ncols2_1.cu",
-    "template-instances/fattn-mma-f16-instance-ncols1_16-ncols2_2.cu",
-    "template-instances/fattn-mma-f16-instance-ncols1_16-ncols2_4.cu",
-    "template-instances/fattn-mma-f16-instance-ncols1_1-ncols2_16.cu",
-    "template-instances/fattn-mma-f16-instance-ncols1_1-ncols2_32.cu",
-    "template-instances/fattn-mma-f16-instance-ncols1_1-ncols2_8.cu",
-    "template-instances/fattn-mma-f16-instance-ncols1_2-ncols2_16.cu",
-    "template-instances/fattn-mma-f16-instance-ncols1_2-ncols2_32.cu",
-    "template-instances/fattn-mma-f16-instance-ncols1_2-ncols2_4.cu",
-    "template-instances/fattn-mma-f16-instance-ncols1_2-ncols2_8.cu",
-    "template-instances/fattn-mma-f16-instance-ncols1_32-ncols2_1.cu",
-    "template-instances/fattn-mma-f16-instance-ncols1_32-ncols2_2.cu",
-    "template-instances/fattn-mma-f16-instance-ncols1_4-ncols2_16.cu",
-    "template-instances/fattn-mma-f16-instance-ncols1_4-ncols2_2.cu",
-    "template-instances/fattn-mma-f16-instance-ncols1_4-ncols2_4.cu",
-    "template-instances/fattn-mma-f16-instance-ncols1_4-ncols2_8.cu",
-    "template-instances/fattn-mma-f16-instance-ncols1_64-ncols2_1.cu",
-    "template-instances/fattn-mma-f16-instance-ncols1_8-ncols2_1.cu",
-    "template-instances/fattn-mma-f16-instance-ncols1_8-ncols2_2.cu",
-    "template-instances/fattn-mma-f16-instance-ncols1_8-ncols2_4.cu",
-    "template-instances/fattn-mma-f16-instance-ncols1_8-ncols2_8.cu",
-    "template-instances/fattn-tile-instance-dkq112-dv112.cu",
-    "template-instances/fattn-tile-instance-dkq128-dv128.cu",
-    "template-instances/fattn-tile-instance-dkq192-dv128.cu",
-    "template-instances/fattn-tile-instance-dkq256-dv256.cu",
-    "template-instances/fattn-tile-instance-dkq320-dv256.cu",
-    "template-instances/fattn-tile-instance-dkq40-dv40.cu",
-    "template-instances/fattn-tile-instance-dkq512-dv512.cu",
-    "template-instances/fattn-tile-instance-dkq576-dv512.cu",
-    "template-instances/fattn-tile-instance-dkq64-dv64.cu",
-    "template-instances/fattn-tile-instance-dkq72-dv72.cu",
-    "template-instances/fattn-tile-instance-dkq80-dv80.cu",
-    "template-instances/fattn-tile-instance-dkq96-dv96.cu",
+    "template-instances/fattn-mma-f16-instance-f16-f16-ncols1_16-ncols2_1.cu",
+    "template-instances/fattn-mma-f16-instance-f16-f16-ncols1_16-ncols2_2.cu",
+    "template-instances/fattn-mma-f16-instance-f16-f16-ncols1_16-ncols2_4.cu",
+    "template-instances/fattn-mma-f16-instance-f16-f16-ncols1_1-ncols2_16.cu",
+    "template-instances/fattn-mma-f16-instance-f16-f16-ncols1_1-ncols2_32.cu",
+    "template-instances/fattn-mma-f16-instance-f16-f16-ncols1_1-ncols2_8.cu",
+    "template-instances/fattn-mma-f16-instance-f16-f16-ncols1_2-ncols2_16.cu",
+    "template-instances/fattn-mma-f16-instance-f16-f16-ncols1_2-ncols2_32.cu",
+    "template-instances/fattn-mma-f16-instance-f16-f16-ncols1_2-ncols2_4.cu",
+    "template-instances/fattn-mma-f16-instance-f16-f16-ncols1_2-ncols2_8.cu",
+    "template-instances/fattn-mma-f16-instance-f16-f16-ncols1_32-ncols2_1.cu",
+    "template-instances/fattn-mma-f16-instance-f16-f16-ncols1_32-ncols2_2.cu",
+    "template-instances/fattn-mma-f16-instance-f16-f16-ncols1_4-ncols2_16.cu",
+    "template-instances/fattn-mma-f16-instance-f16-f16-ncols1_4-ncols2_2.cu",
+    "template-instances/fattn-mma-f16-instance-f16-f16-ncols1_4-ncols2_4.cu",
+    "template-instances/fattn-mma-f16-instance-f16-f16-ncols1_4-ncols2_8.cu",
+    "template-instances/fattn-mma-f16-instance-f16-f16-ncols1_64-ncols2_1.cu",
+    "template-instances/fattn-mma-f16-instance-f16-f16-ncols1_8-ncols2_1.cu",
+    "template-instances/fattn-mma-f16-instance-f16-f16-ncols1_8-ncols2_2.cu",
+    "template-instances/fattn-mma-f16-instance-f16-f16-ncols1_8-ncols2_4.cu",
+    "template-instances/fattn-mma-f16-instance-f16-f16-ncols1_8-ncols2_8.cu",
+    "template-instances/fattn-tile-instance-f16-f16-dkq112-dv112.cu",
+    "template-instances/fattn-tile-instance-f16-f16-dkq128-dv128.cu",
+    "template-instances/fattn-tile-instance-f16-f16-dkq192-dv128.cu",
+    "template-instances/fattn-tile-instance-f16-f16-dkq256-dv256.cu",
+    "template-instances/fattn-tile-instance-f16-f16-dkq320-dv256.cu",
+    "template-instances/fattn-tile-instance-f16-f16-dkq40-dv40.cu",
+    "template-instances/fattn-tile-instance-f16-f16-dkq512-dv512.cu",
+    "template-instances/fattn-tile-instance-f16-f16-dkq576-dv512.cu",
+    "template-instances/fattn-tile-instance-f16-f16-dkq64-dv64.cu",
+    "template-instances/fattn-tile-instance-f16-f16-dkq72-dv72.cu",
+    "template-instances/fattn-tile-instance-f16-f16-dkq80-dv80.cu",
+    "template-instances/fattn-tile-instance-f16-f16-dkq96-dv96.cu",
     "template-instances/mmf-instance-ncols_10.cu",
     "template-instances/mmf-instance-ncols_11.cu",
     "template-instances/mmf-instance-ncols_12.cu",
@@ -1148,17 +1186,23 @@ const cuda_sources = [_][]const u8{
     "conv3d.cu",
     "gated-delta-net-mma.cu",
     "top-k-mask.cu",
+    "batch-copy.cu",
+    "fp8.cu",
+    "fusion.cu",
+    "inkling2.cu",
+    "mmq-few.cu",
+    "sleep.cu",
 };
 
 /// The FlashAttention K/V type combinations whose vec-kernel instances are
 /// compiled (mirrors `cuda_sources`' fattn-vec-instance list).
 const fattn_compiled = [_][]const u8{ "f16-f16", "q4_0-q4_0", "q8_0-q8_0", "bf16-bf16" };
 
-const fattn_types = [_][]const u8{ "q4_0", "q4_1", "q5_0", "q5_1", "q8_0", "bf16", "f16" };
+const fattn_types = [_][]const u8{ "q4_0", "q4_1", "q5_0", "q5_1", "q8_0", "bf16", "f16", "f8_e4m3" };
 
 /// `-DGGML_CUDA_FA_<K>_<V>=0|1` for every combination: fattn.cu picks the vec
 /// kernel with `if constexpr (GGML_CUDA_FA_K_V)`, and upstream's CMake
-/// defines all 49 (the ones without a compiled instance as 0, where the
+/// defines all 64 (the ones without a compiled instance as 0, where the
 /// kernel falls back to f16).
 fn fattnArg(comptime kv: []const u8) []const u8 {
     comptime {
@@ -1175,7 +1219,7 @@ fn fattnArg(comptime kv: []const u8) []const u8 {
 }
 
 const fattn_defines = blk: {
-    @setEvalBranchQuota(20000);
+    @setEvalBranchQuota(40000);
     var out: []const []const u8 = &.{};
     for (fattn_types) |k| for (fattn_types) |v| {
         out = out ++ [_][]const u8{fattnArg(k ++ "-" ++ v)};
@@ -1238,6 +1282,8 @@ const llama_common_sources = [_][]const u8{
     "parsers/llm-jp-harmony.cpp",
     "parsers/muse-spark.cpp",
     "parsers/translate-gemma.cpp",
+    "chat-tts-norm.cpp",
+    "parsers/inkling.cpp",
 };
 
 const llama_core_sources = [_][]const u8{
@@ -1448,4 +1494,23 @@ const llama_model_sources = [_][]const u8{
     "models/muse-spark.cpp",
     "models/sensenova-u1.cpp",
     "models/vllm-decision2.cpp",
+    "models/clover-moe.cpp",
+    "models/dflash2.cpp",
+    "models/domyn-edge.cpp",
+    "models/dspark.cpp",
+    "models/hy-v4-flash.cpp",
+    "models/inkling2.cpp",
+    "models/inkling2-loop.cpp",
+    "models/kimi-k31.cpp",
+    "models/kokoro.cpp",
+    "models/lilicorr.cpp",
+    "models/metis16.cpp",
+    "models/minicpm5-moe.cpp",
+    "models/moshi.cpp",
+    "models/raon1-mini.cpp",
+    "models/ricursive.cpp",
+    "models/tiny-voca.cpp",
+    "models/xing4-0.cpp",
+    "models/zaya1.cpp",
+    "models/zonos3.cpp",
 };
