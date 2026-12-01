@@ -2,6 +2,26 @@
 
 Notable changes in Oriel releases.
 
+## [0.20.21] — 2026-12-01
+
+### Added
+
+- llama.cpp b12870, which runs Inkling 2 Mini. The model, mtmd and common
+  source lists take upstream's new files (mtmd's clip.cpp is now
+  mtmd-model, mtmd-subcontext and mtmd-graph), and the CUDA list its new
+  kernels and renamed FlashAttention instances, with f8_e4m3 among the K/V
+  types.
+
+### Changed
+
+- The chat template parser reads each generated token's id: llama.cpp's PEG
+  parsers match a template's markers by token now, so the answer is kept
+  with its token ids and the generation prompt is tokenized, as llama-server
+  does. Without them Inkling 2's answers parsed to nothing.
+- `tool_choice` objects are parsed by upstream llama.cpp. kokoro.cpp and
+  voice-detect.cpp call the old precision setters, mapped onto
+  `ggml_prec_set_acc`.
+
 ## [0.20.20] — 2026-11-19
 
 ### Fixed
