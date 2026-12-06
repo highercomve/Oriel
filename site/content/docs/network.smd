@@ -406,3 +406,10 @@ name that was `found`.
 - [Commands]($link.page('docs/commands')): exposing discovery to the page, and `async_commands`.
 - [Extensions]($link.page('docs/extensions')): native code that needs its own networking.
 - [Android]($link.page('docs/android')): the manifest Oriel generates.
+
+## [Authenticated HTTP requests in Zig 0.16]($heading.id('authenticated-http'))
+
+Zig 0.16.0's HTTP client can omit headers passed through
+`privileged_headers`. For authenticated requests, put `Authorization` in
+`headers.authorization` and set `redirect_behavior = .unhandled`. Validate
+any redirect's destination before issuing a new request with credentials.

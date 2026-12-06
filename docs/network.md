@@ -397,6 +397,13 @@ name that was `found`.
 - **`network = false` but `local_network` declared.** The build warns
   (`oriel.network stays off`): the dependency's explicit flag wins.
 
+## Authenticated HTTP requests in Zig 0.16
+
+Zig 0.16.0's HTTP client can omit headers passed through
+`privileged_headers`. For authenticated requests, put `Authorization` in
+`headers.authorization` and set `redirect_behavior = .unhandled`. Validate
+any redirect's destination before issuing a new request with credentials.
+
 ## Related
 
 - [Permissions](permissions.md): `.permissions.local_network` and its status.

@@ -695,7 +695,6 @@ test listArgv {
     const with_options = try listArgv(gpa, "/opt/zig", &.{ "-Dnative_ui", "--summary", "all", "-Doptimize=Debug", "--", "-Dnot-for-zig", "--profile", "work" });
     defer gpa.free(with_options);
     try std.testing.expectEqualDeep(&[_][]const u8{ "/opt/zig", "build", "-l", "-Dnative_ui", "-Doptimize=Debug" }, with_options);
-
 }
 
 fn listArgvAllocates(gpa: std.mem.Allocator) !void {

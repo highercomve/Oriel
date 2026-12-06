@@ -2,7 +2,7 @@
 
 Notable changes in Oriel releases.
 
-## [Unreleased]
+## [0.20.22] — 2026-12-06
 
 ### Added
 
@@ -15,6 +15,16 @@ Notable changes in Oriel releases.
   `drop:path`, `nui:pick_file`, `nui:picked_file` and `oriel:agent:reply`
   always pass (`security.runtime_commands`). Capabilities and events are
   unchanged.
+
+- Linux native-renderer development builds support agent snapshots, interaction,
+  console inspection, and screenshots.
+- Native drag and drop delivers files and folders on Linux, Windows, and macOS.
+- Apps can change close-to-tray behavior at runtime and check whether a tray
+  host is available before hiding a window.
+
+### Documentation
+
+- Document Zig 0.16 HTTP authorization headers and safe redirect handling.
 
 ## [0.20.21] — 2026-12-01
 
