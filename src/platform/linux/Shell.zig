@@ -190,10 +190,24 @@ fn onQuitSignal(_: ?*anyopaque) callconv(.c) c_int {
     return 0; // remove the source; a second signal gets the default action
 }
 
+var app_held = false;
+
+/// Keep the GtkApplication running while no window is visible (a tray app).
+/// Once per process: the hold is never released, so closing the last
+/// window still quits through `App.quit`.
 pub fn holdApp() void {
+    if (app_held) return;
     if (internal.gtk_app) |app| {
         gio.Application.hold(app.as(gio.Application));
+        app_held = true;
     }
+}
+
+/// A window's `hide_on_close` was switched on at run time: hold the app, as
+/// `Config.window.hide_on_close` does at start, since the window may now be
+/// hidden with nothing else showing.
+pub fn windowHideOnCloseChanged(_: window.WindowHandle, enabled: bool) void {
+    if (enabled) holdApp();
 }
 
 const build_opts = @import("build_options");

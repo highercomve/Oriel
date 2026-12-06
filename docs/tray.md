@@ -29,6 +29,12 @@ nothing to declare and no permission. On Android and iOS the flag resolves
 to off and every use must sit under `if (oriel.tray.available)`
 ([Modules](modules.md)).
 
+A tray that is built is not always shown. On Linux the icon appears only
+when a StatusNotifier host is running (KDE Plasma, waybar and the like
+start one; GNOME needs the AppIndicator extension), which an app can ask
+with `oriel.tray.hostAvailable()` and follow with `oriel.tray.HostWatch`.
+Windows and macOS always show it, so both answer `true` there.
+
 ## Quick start
 
 ```zig
@@ -79,7 +85,9 @@ fn onMenu(id: []const u8, _: ?bool) void {
 ```
 
 With `.hide_on_close = true` closing the window hides it and the app keeps
-running in the tray; the left click (or "Show or hide") brings it back.
+running in the tray; the left click (or "Show or hide") brings it back. That
+is only true where the desktop shows the icon: to hide on close just then,
+see [Hide on close only when icons show](#example-hide-on-close).
 
 ## How it works
 
@@ -106,7 +114,13 @@ backend shows that model its own way:
   model on each `GetLayout`). It owns the name
   `org.kde.StatusNotifierItem-<pid>-<n>` and registers with
   `org.kde.StatusNotifierWatcher` whenever that appears, so the icon comes
-  back after the tray host (a panel, a shell extension) restarts. A PNG is
+  back after the tray host (a panel, a shell extension) restarts. Whether
+  a host exists at all is `hostAvailable` and `HostWatch`
+  (`src/modules/tray/host.zig`, the probe in `linux.zig`): two calls to
+  the session bus, `NameHasOwner` and the watcher's
+  `IsStatusNotifierHostRegistered`, asked again when the watcher's name
+  changes owner (`NameOwnerChanged`) or it emits
+  `StatusNotifierHostRegistered` or `StatusNotifierHostUnregistered`. A PNG is
   decoded with zigimg and sent as ARGB32 pixels. Changes emit `NewTitle`,
   `NewToolTip`, `NewIcon` and `LayoutUpdated`. Several trays per process
   work.
@@ -134,6 +148,47 @@ page react, emit an event from `on_menu`; to let it change the tray, give it
 a command (see [Examples](#examples)).
 
 ## Examples
+
+### Hide on close only when icons show
+
+`hide_on_close` is a good fit for a tray app only when the desktop really
+shows the icon. A GNOME session without the AppIndicator extension has no
+StatusNotifier host: hiding the window there leaves the user with no way
+back. So decide at run time, and keep the default (`false`: closing the
+window quits) for desktops without a host.
+
+`oriel.tray.hostAvailable()` asks once; `oriel.tray.HostWatch` asks and then
+follows it, calling you back when a host appears or goes away (the
+extension is enabled, the panel restarts, the user logs in and the shell
+starts its tray after your app). `Window.setHideOnClose` applies the answer
+([Windows](windows.md#hide-on-close-at-run-time)):
+
+```zig
+var host_watch: if (oriel.tray.available) ?*oriel.tray.HostWatch else void =
+    if (oriel.tray.available) null else {};
+
+fn setup() !void {
+    if (!oriel.tray.available) return;
+    tray = try oriel.tray.Tray.create(std.heap.smp_allocator, .{ /* ... as above ... */ });
+
+    // The window was created with the default `hide_on_close = false`. If the
+    // desktop can't be asked (no session bus), it stays that way.
+    host_watch = oriel.tray.HostWatch.create(std.heap.smp_allocator, hideOnCloseIf) catch null;
+    hideOnCloseIf(if (host_watch) |w| w.available() else false);
+}
+
+fn hideOnCloseIf(host_present: bool) void {
+    if (oriel.App.getWindow("main")) |w| w.setHideOnClose(host_present);
+}
+```
+
+On Windows and macOS `hostAvailable()` is always `true` (the notification
+area and the menu bar belong to the shell) and the watch never calls back,
+so the same code hides on close there. The check is the same one the log
+line `registered org.kde.StatusNotifierItem-... with the tray host` comes
+from: the icon is shown only if a watcher owns
+`org.kde.StatusNotifierWatcher` and reports `IsStatusNotifierHostRegistered`.
+An app that doesn't call any of this behaves as before.
 
 ### A "Do not disturb" check item the page follows
 
@@ -239,6 +294,16 @@ pub const MenuItem = union(enum) {
     submenu: struct { label: []const u8, items: []const MenuItem, enabled: bool = true },
 };
 
+pub const HostError = error{ SessionBusUnavailable, DBusCallFailed };
+pub fn hostAvailable() HostError!bool;
+
+pub const HostCallback = *const fn (available: bool) void;
+pub const HostWatch = struct {
+    pub fn create(gpa: std.mem.Allocator, callback: ?HostCallback) (HostError || error{OutOfMemory})!*HostWatch;
+    pub fn deinit(self: *HostWatch) void;
+    pub fn available(self: *const HostWatch) bool;
+};
+
 pub const Tray = struct {
     pub fn create(gpa: std.mem.Allocator, options: Options) !*Tray;
     pub fn deinit(self: *Tray) void;
@@ -263,6 +328,10 @@ pub fn check(gpa: std.mem.Allocator, ctx: oriel.CheckContext) !oriel.Check; // s
 | `setTooltip` | Linux: the tooltip's body (its title is `title`). Windows: the hover text, at most 127 UTF-16 units (longer is cut). macOS: the button's tooltip. |
 | `setTitle` | Linux: the item's `Title` (shown by some hosts, and as the tooltip's heading). macOS: the accessibility title, and the text shown when there is no image. Windows: stored, not shown. |
 | `setIcon` | Replaces the icon. |
+| `hostAvailable` | Whether the desktop shows tray icons now. Linux: a StatusNotifierWatcher owns `org.kde.StatusNotifierWatcher` and its `IsStatusNotifierHostRegistered` is true; no watcher, no registered host, a watcher without that property or one that answers with another type all mean `false`. Windows, macOS: always `true`. Asks the bus (a hung watcher costs up to one second), on the main thread. Errors: `error.SessionBusUnavailable`, `error.DBusCallFailed` (the bus didn't answer, which says nothing about the host). A missing host is `false`, never an error. |
+| `HostWatch.create` | Asks once, then calls `callback(available)` on the main thread each time the answer changes (not for the first answer: read `available()`). Linux: re-asks when the watcher's name changes owner and when the watcher signals a host registering or leaving. A failed re-ask keeps the last answer and logs; the next change asks again. Windows, macOS: nothing ever changes. Errors as `hostAvailable`, plus `error.OutOfMemory`. |
+| `HostWatch.available` | The last answer, without asking the bus. |
+| `HostWatch.deinit` | Stops the watch and frees it. Not from inside the callback. |
 | `check` | The module's smoke check (run by `oriel.checkAll`): decodes the icon and builds a menu; Linux also reports whether a tray host is present, macOS creates and removes a real status item in a running app. |
 
 **Icons.** `.png` works everywhere: Linux sends the decoded pixels (the host
@@ -301,7 +370,10 @@ handler) to remove the icon before the process ends.
 ### Page API
 
 There is no tray API in the page. `window.oriel.features.tray` says whether
-this build has one; use your own events and commands to connect the two.
+this build has one; use your own events and commands to connect the two. To
+tell the page whether the icon shows (a hint that closing keeps the app
+running), emit an event from the `HostWatch` callback and answer the first
+question from a command that calls `hostAvailable()`.
 
 ## Troubleshooting
 
@@ -310,7 +382,14 @@ this build has one; use your own events and commands to connect the two.
   check's detail says `tray host absent` when no
   `org.kde.StatusNotifierWatcher` is on the session bus. The icon appears
   as soon as a host starts; the log line is `registered
-  org.kde.StatusNotifierItem-... with the tray host` (scope `tray`).
+  org.kde.StatusNotifierItem-... with the tray host` (scope `tray`). Don't
+  rely on `hide_on_close` there: hide on close only when
+  `oriel.tray.hostAvailable()` ([above](#example-hide-on-close)).
+- **`hostAvailable()` is `false` though an icon shows.** The watcher may be
+  one that lacks `IsStatusNotifierHostRegistered` or the app can't talk to
+  it (a Flatpak without `--talk-name=org.kde.StatusNotifierWatcher`). Oriel
+  then says `false`: a window that can't be brought back is worse than one
+  that closes.
 - **`error.AppNotRunning` on Windows.** The tray was created before
   `oriel.main` started the app: create it in `setup`.
 - **`error.NamedIconsNotSupportedOnWindows`.** Use `.png` (embed the file

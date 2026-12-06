@@ -116,7 +116,9 @@ pub const WindowOptions = struct {
     skip_taskbar: bool = false,
     /// Where to put the window when it's shown; null = the window manager decides.
     placement: ?Placement = null,
-    /// Closing the window hides it instead (reopen with `show()`).
+    /// Closing the window hides it instead (reopen with `show()`). The
+    /// window's own value can change later (`Window.setHideOnClose`), e.g.
+    /// from `Config.setup` once the app knows a tray icon will show.
     hide_on_close: bool = false,
     /// Take keyboard focus when shown. False for overlays that must not steal
     /// typing from the app underneath (live captions); a click still focuses
@@ -205,6 +207,24 @@ pub const Window = struct {
 
     pub fn focus(self: *Window) void {
         platform.focusWindow(self.handle);
+    }
+
+    /// Whether closing the window hides it instead of destroying it.
+    pub fn hideOnClose(self: *const Window) bool {
+        return self.options.hide_on_close;
+    }
+
+    /// Change what closing the window does: hide it (`true`, reopen with
+    /// `show()`) or destroy it (`false`; closing the last window quits the
+    /// app). Takes effect for the next close, the close button, `close()`
+    /// and the page's `close()` alike; a window that is hidden stays hidden.
+    /// Where the platform keeps the app running by itself (Linux holds the
+    /// GtkApplication while a window may hide), it is told. A window
+    /// re-created from `App.registerWindow` options starts from those.
+    /// iOS: the main window never closes, so this only matters for others.
+    pub fn setHideOnClose(self: *Window, enabled: bool) void {
+        self.options.hide_on_close = enabled;
+        platform.windowHideOnCloseChanged(self.handle, enabled);
     }
 
     pub fn setTitle(self: *Window, title: [:0]const u8) void {

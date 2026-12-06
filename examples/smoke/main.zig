@@ -4,6 +4,10 @@
 //!   oriel-smoke              GUI
 //!   oriel-smoke --auto-quit  GUI, quits once the page reports (exit 1 on failure)
 //!   oriel-smoke --check      headless: run the checks, print them, exit
+//!   oriel-smoke --probe-tray-host=<ms>      GUI: print whether the desktop shows tray icons
+//!                            and each change, quit after <ms> (scripts/test-tray-host.sh)
+//!   oriel-smoke --probe-hide-on-close       GUI: the main window hides on close once
+//!                            `setHideOnClose(true)`, then closes for good (same script)
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -95,7 +99,78 @@ fn stopServers() void {
 }
 
 fn setupGui() anyerror!void {
-    try startServers();
+    switch (probe_mode) {
+        .none => try startServers(),
+        .tray_host => try probeTrayHost(),
+        .hide_on_close => probeHideOnClose(),
+    }
+}
+
+/// What the app does instead of the smoke page, for scripts/test-tray-host.sh.
+const ProbeMode = enum { none, tray_host, hide_on_close };
+var probe_mode: ProbeMode = .none;
+var probe_ms: u32 = 5000;
+var probe_watch: if (oriel.tray.available) ?*oriel.tray.HostWatch else void = if (oriel.tray.available) null else {};
+
+/// Quits the app after `probe_ms`, from a worker.
+fn probeQuitAfter() void {
+    io.sleep(.fromMilliseconds(probe_ms), .awake) catch {};
+    oriel.App.quit(0);
+}
+
+fn probeTrayHost() !void {
+    if (!oriel.tray.available) {
+        std.debug.print("tray-host: unavailable\n", .{});
+        oriel.App.quit(0);
+        return;
+    }
+    const asked = try oriel.tray.hostAvailable();
+    const watch = try oriel.tray.HostWatch.create(servers_gpa, onProbeHost);
+    probe_watch = watch;
+    std.debug.print("tray-host: host={} (watch {})\n", .{ asked, watch.available() });
+    const t = try std.Thread.spawn(.{}, probeQuitAfter, .{});
+    t.detach();
+}
+
+fn onProbeHost(available: bool) void {
+    std.debug.print("tray-host: changed host={}\n", .{available});
+}
+
+/// The main window starts with the default (closing destroys it). Switching
+/// `hide_on_close` on makes the close hide it and the app keep running;
+/// switching it off makes the next close end the app.
+fn probeHideOnClose() void {
+    const w = oriel.App.getWindow("main") orelse {
+        std.debug.print("hide-on-close: FAIL no main window\n", .{});
+        oriel.App.quit(1);
+        return;
+    };
+    std.debug.print("hide-on-close: default {}\n", .{w.hideOnClose()});
+    w.setHideOnClose(true);
+    std.debug.print("hide-on-close: set {}\n", .{w.hideOnClose()});
+    w.close();
+    const t = std.Thread.spawn(.{}, probeAfterHide, .{}) catch {
+        oriel.App.quit(1);
+        return;
+    };
+    t.detach();
+}
+
+fn probeAfterHide() void {
+    io.sleep(.fromMilliseconds(1000), .awake) catch {};
+    oriel.App.runOnMain({}, struct {
+        fn onMain(_: void) void {
+            const w = oriel.App.getWindow("main") orelse {
+                std.debug.print("hide-on-close: FAIL the window was destroyed\n", .{});
+                oriel.App.quit(1);
+                return;
+            };
+            std.debug.print("hide-on-close: hidden, app still running\n", .{});
+            w.setHideOnClose(false);
+            w.close(); // destroyed: the last window, so the app quits
+            std.debug.print("hide-on-close: closed for good\n", .{});
+        }
+    }.onMain);
 }
 
 /// Serves `probe_html` on 127.0.0.1:probe_port for the app's lifetime.
@@ -483,6 +558,14 @@ pub fn main(init: std.process.Init) !u8 {
             headless = true;
         } else if (std.mem.eql(u8, arg, "--auto-quit")) {
             auto_quit = true;
+        } else if (std.mem.startsWith(u8, arg, "--probe-tray-host=")) {
+            probe_mode = .tray_host;
+            probe_ms = std.fmt.parseInt(u32, arg["--probe-tray-host=".len..], 10) catch {
+                std.debug.print("usage: --probe-tray-host=<milliseconds>\n", .{});
+                return 2;
+            };
+        } else if (std.mem.eql(u8, arg, "--probe-hide-on-close")) {
+            probe_mode = .hide_on_close;
         } else if (std.mem.startsWith(u8, arg, "--probe=")) {
             // A second launch from the "second instance" check: it only
             // forwards its arguments to the running smoke app.
@@ -491,7 +574,7 @@ pub fn main(init: std.process.Init) !u8 {
             // A deep link (smoke-scheme://...): the platform shell reads it
             // from argv; `deep_link js` then reports it as current().
         } else {
-            std.debug.print("usage: oriel-smoke [--check | --auto-quit] [smoke-scheme://...]\n", .{});
+            std.debug.print("usage: oriel-smoke [--check | --auto-quit | --probe-tray-host=<ms> | --probe-hide-on-close] [smoke-scheme://...]\n", .{});
             return 2;
         }
     }
@@ -552,6 +635,10 @@ pub fn main(init: std.process.Init) !u8 {
     };
     comptime var config_auto = config_gui;
     config_auto.start = "index.html?auto-quit";
+    // The probes run the app, not the page's checks (which open windows that
+    // stay open): the idle overlay page.
+    comptime var config_probe = config_gui;
+    config_probe.start = "index.html?overlay=1";
     const api: oriel.App.Api = .{ .commands = Commands, .events = Events };
     if (auto_quit) {
         // A page that never reports (e.g. no window.oriel: the bridge didn't
@@ -559,5 +646,6 @@ pub fn main(init: std.process.Init) !u8 {
         const watchdog = try std.Thread.spawn(.{}, Watchdog.run, .{});
         watchdog.detach();
     }
+    if (probe_mode != .none) return try oriel.main(init, api, config_probe);
     return if (auto_quit) try oriel.main(init, api, config_auto) else try oriel.main(init, api, config_gui);
 }

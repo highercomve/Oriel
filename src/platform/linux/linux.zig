@@ -35,6 +35,7 @@ pub const getWindowWorkArea = overlay.getWindowWorkArea;
 pub const startWindowDrag = overlay.startWindowDrag;
 pub const dispatchWithCleanup = ShellMod.dispatchWithCleanup;
 pub const drainMainQueue = ShellMod.drainMainQueue;
+pub const windowHideOnCloseChanged = ShellMod.windowHideOnCloseChanged;
 pub const openExternal = window.openExternal;
 pub const openExternalAs = window.openExternalAs;
 pub const openPath = window.openPath;

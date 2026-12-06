@@ -28,6 +28,7 @@
 //!   - `getWindowSize(handle: WindowHandle) struct { width: c_int, height: c_int }`: Query current window size.
 //!   - `createWindow(options: anytype, win_inst: anytype) anyerror!WindowHandle`: Create a native window
 //!     (honouring `visible`, `transparent`, `always_on_top`, `skip_taskbar`, `placement`, `hide_on_close`).
+//!   - `windowHideOnCloseChanged(handle, enabled: bool) void`: optional; `hide_on_close` was changed at run time.
 //!   - `setWindowPlacement(handle, placement: App.Placement) void`: Move to an anchor of the monitor's work area.
 //!   - `setWindowClickThrough(handle, enabled: bool) void`: Let the mouse pass through the window.
 //!   - `setWindowAlwaysOnTop(handle, enabled: bool) void`: Keep above other windows.
@@ -122,6 +123,13 @@ pub const dispatchWithCleanup = impl.dispatchWithCleanup;
 /// the event loop returned (`drainMainQueue() void`).
 pub const drainMainQueue = if (@hasDecl(impl, "drainMainQueue")) impl.drainMainQueue else struct {
     fn noop() void {}
+}.noop;
+/// Optional: a window's `hide_on_close` changed at run time
+/// (`windowHideOnCloseChanged(handle, enabled) void`), for backends that
+/// must keep the app alive while a window may hide (Linux). Closing reads
+/// `Window.options.hide_on_close` on every platform.
+pub const windowHideOnCloseChanged = if (@hasDecl(impl, "windowHideOnCloseChanged")) impl.windowHideOnCloseChanged else struct {
+    fn noop(_: WindowHandle, _: bool) void {}
 }.noop;
 pub const createWindow = impl.createWindow;
 pub const destroyWindow = impl.destroyWindow;
