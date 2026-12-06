@@ -2,7 +2,7 @@
 
 Notable changes in Oriel releases.
 
-## [0.20.22] — 2026-12-06
+## [0.20.23] — 2026-12-06
 
 ### Added
 
