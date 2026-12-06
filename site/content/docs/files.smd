@@ -171,6 +171,9 @@ handle is unknown, or the platform can't resolve it. Linux and Android
 read the descriptor's `/proc/self/fd` link, macOS and iOS ask `F_GETPATH`,
 Windows asks `GetFinalPathNameByHandleW` (so a file renamed after the drop
 answers its new name). HollerShare (`personal/ghostfile`) sends dropped files this way.
+A dropped folder has a handle and a path too (native renderer, desktop):
+send it to Zig and walk it there, as in
+[Drag and drop]($link.page('docs/drag-and-drop').ref('example-folder')).
 
 ## [Read a big shared file in Zig]($heading.id('example-share-zig'))
 
@@ -221,8 +224,9 @@ handle means nothing to `oriel.share.file`, and the reverse.
 ## [Page API]($heading.id('page-api'))
 
 ```ts
-// A dropped file's path; null in the web view (its files have no handle).
-oriel.drop.path(file: File | number): Promise<string | null>;
+// A dropped file's or folder's path (a File, a webkitGetAsEntry() entry or a
+// handle); null in the web view (its files have no handle).
+oriel.drop.path(file: File | FileSystemEntry | number): Promise<string | null>;
 
 // Received shares (oriel.share; full API on the Share page).
 oriel.share.file(f: { handle: number; name?: string; mime?: string } | number): Promise<File>;

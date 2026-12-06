@@ -7093,9 +7093,10 @@ const DropItems = struct {
     }
 };
 
-/// Each file of the CF_HDROP opened into the engine's table (regular
-/// files only): ["file", mime, name, size, lastModifiedMs, handle]. Only
-/// the name reaches the page, never the path.
+/// Each file or folder of the CF_HDROP opened into the engine's table:
+/// ["file", mime, name, size, lastModifiedMs, handle] and, for a folder, a
+/// trailing 1 (drop.zig `writeFileItem`). Only the name reaches the page,
+/// never the path.
 fn dropFiles(s: *Surface, data: *IDataObject, items: *DropItems) void {
     var m = data.global(CF_HDROP) orelse return;
     defer ReleaseStgMedium(&m);
@@ -7110,10 +7111,10 @@ fn dropFiles(s: *Surface, data: *IDataObject, items: *DropItems) void {
         if (DragQueryFileW(hdrop, i, wide.ptr, len + 1) != len) continue;
         const path = std.unicode.utf16LeToUtf8AllocZ(s.gpa, wide[0..len]) catch continue;
         defer s.gpa.free(path);
-        const handle = (s.engine.drops.addPath(path) catch |err| {
+        const handle = (s.engine.drops.addDroppedPath(path) catch |err| {
             log.warn("native ui: a dropped file: {s}", .{@errorName(err)});
             continue;
-        }) orelse continue; // not a regular file (a folder)
+        }) orelse continue; // neither a file nor a folder (a device)
         const info = s.engine.drops.info(handle).?;
         const name = std.fs.path.basenameWindows(path);
         const added = fileItem(items, name, info, handle) catch false;
@@ -7123,12 +7124,8 @@ fn dropFiles(s: *Surface, data: *IDataObject, items: *DropItems) void {
 
 fn fileItem(items: *DropItems, name: []const u8, info: engine_mod.drop.Entry, handle: u32) !bool {
     if (!try items.start()) return false;
-    try items.json.appendSlice(items.gpa, "[\"file\",");
     var mime_buf: [128]u8 = undefined;
-    try items.string(mimeOf(name, &mime_buf));
-    try items.json.append(items.gpa, ',');
-    try items.string(name);
-    try items.json.print(items.gpa, ",{d},{d},{d}]", .{ info.size, info.mtimeMs(), handle });
+    try drop_mod.writeFileItem(items.gpa, &items.json, if (info.dir) "" else mimeOf(name, &mime_buf), name, info, handle);
     return true;
 }
 

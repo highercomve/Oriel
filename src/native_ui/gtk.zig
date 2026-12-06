@@ -2747,8 +2747,9 @@ fn onDropFiles(_: ?*anyopaque, result: *anyopaque, data: ?*anyopaque) callconv(.
     dropNext(job);
 }
 
-/// Each file with a path (gvfs ones without are skipped) opened into the
-/// engine's table: ["file", mime, name, size, lastModifiedMs, handle].
+/// Each file or folder with a path (gvfs ones without are skipped) opened
+/// into the engine's table: ["file", mime, name, size, lastModifiedMs,
+/// handle] and, for a folder, a trailing 1 (drop.zig `writeFileItem`).
 fn dropAddFiles(job: *DropJob, s: *Surface, list: *anyopaque) void {
     const files = gdk_file_list_get_files(list);
     defer g_slist_free(files);
@@ -2758,10 +2759,10 @@ fn dropAddFiles(job: *DropJob, s: *Surface, list: *anyopaque) void {
         const path_c = g_file_get_path(file) orelse continue;
         defer g_free(path_c);
         const path = std.mem.span(path_c);
-        const handle = (s.engine.drops.addPath(path) catch |err| {
+        const handle = (s.engine.drops.addDroppedPath(path) catch |err| {
             log.warn("native ui: a dropped file: {s}", .{@errorName(err)});
             continue;
-        }) orelse continue; // not a regular file (a directory)
+        }) orelse continue; // neither a file nor a folder (a FIFO, a device)
         const info = s.engine.drops.info(handle).?;
         const name = std.fs.path.basename(path);
         const added = dropFileItem(job, name, info, handle) catch false;
@@ -2772,13 +2773,9 @@ fn dropAddFiles(job: *DropJob, s: *Surface, list: *anyopaque) void {
 
 fn dropFileItem(job: *DropJob, name: []const u8, info: engine_mod.drop.Entry, handle: u32) !bool {
     if (!try job.startItem()) return false;
-    const mime = try guessMime(job.gpa, name);
+    const mime = if (info.dir) try job.gpa.dupe(u8, "") else try guessMime(job.gpa, name);
     defer job.gpa.free(mime);
-    try job.items.appendSlice(job.gpa, "[\"file\",");
-    try appendJsonString(job.gpa, &job.items, mime);
-    try job.items.append(job.gpa, ',');
-    try appendJsonString(job.gpa, &job.items, name);
-    try job.items.print(job.gpa, ",{d},{d},{d}]", .{ info.size, info.mtimeMs(), handle });
+    try drop_mod.writeFileItem(job.gpa, &job.items, mime, name, info, handle);
     return true;
 }
 

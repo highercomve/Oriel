@@ -215,10 +215,11 @@ function orielApi({ invoke, listeners, pendingEvents, platform, features, label 
         return invoke("deep_link:current", {});
       },
     }),
-    // Where a dropped file lives now, for a trusted app that sends it on
-    // (docs/drag-and-drop.md): a path string, or null when the file is
-    // gone or changed, or has no drop handle (only the native renderer's
-    // dropped Files carry `handle`; a WebView's never do).
+    // Where a dropped file or folder lives now, for a trusted app that sends
+    // it on (docs/drag-and-drop.md): a path string, or null when it is gone
+    // or changed, or has no drop handle (only the native renderer's dropped
+    // Files and webkitGetAsEntry() entries carry `handle`; a WebView's never
+    // do).
     drop: Object.freeze({
       async path(f) {
         const handle = typeof f === "number" ? f : f && f.handle;

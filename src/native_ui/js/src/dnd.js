@@ -10,7 +10,10 @@
 //   ["leave", session]                                                                → 0
 //   ["drop", x, y, allowed, suggested, mods, session, items]                          → effect performed
 // with the drop's items ["string", type, value] or
-// ["file", type, name, size, lastModifiedMs, handle].
+// ["file", type, name, size, lastModifiedMs, handle] and, for a dropped
+// folder, a trailing 1 (size 0, no type: a File flagged as a directory,
+// and a directory entry for webkitGetAsEntry; its handle gives the folder's
+// path through oriel.drop.path, nothing else).
 
 const COPY = 1, MOVE = 2, LINK = 4;
 const OP_NAMES = { none: 0, copy: COPY, move: MOVE, link: LINK };
@@ -22,7 +25,7 @@ const allowedName = (mask) => Object.keys(ALLOWED).find((k) => ALLOWED[k] === (m
 // Installs DragEvent, DataTransfer and its items on `g` (where it has none).
 // `env`: MouseEvent (main.js's), fire(target, ev) (dispatch, then the
 // window's listeners; true when prevented), files (blob.js's
-// droppedFile/fileList), editable(el) and dropText(el, text) (the default
+// droppedFile/fileList/isDirectory), editable(el) and dropText(el, text) (the default
 // insertion into a field). Returns the engine's entry point, dragEvent.
 export function installDnd(g, env) {
   const { MouseEvent, fire, files, editable, dropText } = env;
@@ -185,7 +188,65 @@ export function installDnd(g, env) {
     getAsFile() {
       return this.__entry.kind === "file" && readable(state.get(this.__dt)) ? this.__entry.file : null;
     }
+    // The dropped file or folder as an entry (a file's, a folder's), only
+    // while the items are readable, as in browsers.
+    webkitGetAsEntry() {
+      const e = this.__entry;
+      if (e.kind !== "file" || !e.file || !readable(state.get(this.__dt))) return null;
+      return (e.entry ||= new (files.isDirectory(e.file) ? FileSystemDirectoryEntry : FileSystemFileEntry)(entryToken, e.file));
+    }
     get [Symbol.toStringTag]() { return "DataTransferItem"; }
+  }
+
+  // ---------------------------------------------------------------------
+  // The File and Directory Entries API's entries, for webkitGetAsEntry: a
+  // dropped file or folder, at the root ("/name"). A folder's contents can't
+  // be walked here (createReader's readEntries fails with NotSupportedError):
+  // the app asks for its path (oriel.drop.path(entry)) and walks it in Zig.
+  // An entry's `handle` is its File's: the opaque number oriel.drop.path
+  // takes, never a path.
+
+  const entryToken = Symbol("FileSystemEntry");
+  const later = (fn) => queueMicrotask(() => { try { fn(); } catch (e) { console.error(e); } });
+  const notSupported = () => new DOMException("Reading a folder's contents in the page isn't supported: pass oriel.drop.path(entry) to the app and walk it there", "NotSupportedError");
+
+  class FileSystemEntry {
+    constructor(t, file) {
+      if (t !== entryToken) throw new TypeError("Illegal constructor");
+      Object.defineProperty(this, "__file", { value: file });
+    }
+    get isFile() { return !files.isDirectory(this.__file); }
+    get isDirectory() { return files.isDirectory(this.__file); }
+    get name() { return this.__file.name; }
+    get fullPath() { return "/" + this.__file.name; }
+    get handle() { return this.__file.handle; }
+    get [Symbol.toStringTag]() { return "FileSystemEntry"; }
+  }
+  class FileSystemFileEntry extends FileSystemEntry {
+    // The File, to `success` as a microtask.
+    file(success, failure) {
+      if (typeof success !== "function") return;
+      later(() => success(this.__file));
+    }
+    get [Symbol.toStringTag]() { return "FileSystemFileEntry"; }
+  }
+  class FileSystemDirectoryEntry extends FileSystemEntry {
+    createReader() { return new FileSystemDirectoryReader(entryToken, this); }
+    get [Symbol.toStringTag]() { return "FileSystemDirectoryEntry"; }
+  }
+  class FileSystemDirectoryReader {
+    constructor(t, dir) {
+      if (t !== entryToken) throw new TypeError("Illegal constructor");
+      Object.defineProperty(this, "__dir", { value: dir });
+    }
+    readEntries(success, failure) {
+      if (typeof failure !== "function") {
+        console.warn("readEntries: " + notSupported().message);
+        return;
+      }
+      later(() => failure(notSupported()));
+    }
+    get [Symbol.toStringTag]() { return "FileSystemDirectoryReader"; }
   }
 
   // A DataTransfer over the session's store, in `mode`.
@@ -269,7 +330,7 @@ export function installDnd(g, env) {
     const out = [];
     for (const it of Array.isArray(list) ? list : []) {
       const type = String(it[1] ?? "").toLowerCase();
-      if (it[0] === "file") out.push({ kind: "file", type: type, file: files.droppedFile(String(it[2] ?? ""), type, it[3], it[4], it[5]) });
+      if (it[0] === "file") out.push({ kind: "file", type: type, file: files.droppedFile(String(it[2] ?? ""), type, it[3], it[4], it[5], it[6] === 1 || it[6] === true) });
       else if (!out.some((i) => i.kind === "string" && i.type === type)) out.push({ kind: "string", type, data: String(it[2] ?? "") });
     }
     return out;
@@ -330,5 +391,9 @@ export function installDnd(g, env) {
   g.DataTransfer ??= DataTransfer;
   g.DataTransferItemList ??= DataTransferItemList;
   g.DataTransferItem ??= DataTransferItem;
+  g.FileSystemEntry ??= FileSystemEntry;
+  g.FileSystemFileEntry ??= FileSystemFileEntry;
+  g.FileSystemDirectoryEntry ??= FileSystemDirectoryEntry;
+  g.FileSystemDirectoryReader ??= FileSystemDirectoryReader;
   return { dragEvent };
 }

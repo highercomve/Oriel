@@ -8394,6 +8394,7 @@ input[type="range"] { height: 20px; margin: 2px; }
     }
     async function readAll(blob) {
       const s = state.get(blob);
+      if (s.directory) throw notReadable();
       const out = new Uint8Array(s.size);
       let at = 0;
       for (const seg of s.segs) {
@@ -8493,13 +8494,14 @@ input[type="range"] { height: 20px; margin: 2px; }
         return "File";
       }
     }
-    function droppedFile(name, type, size, lastModified, handle) {
+    function droppedFile(name, type, size, lastModified, handle, directory = false) {
       const ref = { handle };
       released.register(ref, handle);
-      const length2 = Math.max(0, Math.trunc(+size) || 0);
+      const length2 = directory ? 0 : Math.max(0, Math.trunc(+size) || 0);
       const segs = length2 ? [{ ref, offset: 0, length: length2 }] : [];
-      const f = new File2({ [internal]: true, segs }, name, { type, lastModified });
+      const f = new File2({ [internal]: true, segs }, name, { type: directory ? "" : type, lastModified });
       if (!length2) state.get(f).ref = ref;
+      if (directory) state.get(f).directory = true;
       f.handle = handle;
       return f;
     }
@@ -8657,7 +8659,7 @@ input[type="range"] { height: 20px; margin: 2px; }
     g2.File ??= File2;
     g2.FileList ??= FileList;
     g2.FileReader ??= FileReader;
-    return { fileData, droppedFile, fileList, fromBase64, isBlob: (b) => state.has(b) };
+    return { fileData, droppedFile, fileList, fromBase64, isBlob: (b) => state.has(b), isDirectory: (f) => state.get(f)?.directory === true };
   }
 
   // src/dnd.js
@@ -8840,8 +8842,82 @@ input[type="range"] { height: 20px; margin: 2px; }
       getAsFile() {
         return this.__entry.kind === "file" && readable(state.get(this.__dt)) ? this.__entry.file : null;
       }
+      // The dropped file or folder as an entry (a file's, a folder's), only
+      // while the items are readable, as in browsers.
+      webkitGetAsEntry() {
+        const e = this.__entry;
+        if (e.kind !== "file" || !e.file || !readable(state.get(this.__dt))) return null;
+        return e.entry ||= new (files.isDirectory(e.file) ? FileSystemDirectoryEntry : FileSystemFileEntry)(entryToken, e.file);
+      }
       get [Symbol.toStringTag]() {
         return "DataTransferItem";
+      }
+    }
+    const entryToken = /* @__PURE__ */ Symbol("FileSystemEntry");
+    const later = (fn) => queueMicrotask(() => {
+      try {
+        fn();
+      } catch (e) {
+        console.error(e);
+      }
+    });
+    const notSupported2 = () => new DOMException2("Reading a folder's contents in the page isn't supported: pass oriel.drop.path(entry) to the app and walk it there", "NotSupportedError");
+    class FileSystemEntry {
+      constructor(t, file) {
+        if (t !== entryToken) throw new TypeError("Illegal constructor");
+        Object.defineProperty(this, "__file", { value: file });
+      }
+      get isFile() {
+        return !files.isDirectory(this.__file);
+      }
+      get isDirectory() {
+        return files.isDirectory(this.__file);
+      }
+      get name() {
+        return this.__file.name;
+      }
+      get fullPath() {
+        return "/" + this.__file.name;
+      }
+      get handle() {
+        return this.__file.handle;
+      }
+      get [Symbol.toStringTag]() {
+        return "FileSystemEntry";
+      }
+    }
+    class FileSystemFileEntry extends FileSystemEntry {
+      // The File, to `success` as a microtask.
+      file(success, failure) {
+        if (typeof success !== "function") return;
+        later(() => success(this.__file));
+      }
+      get [Symbol.toStringTag]() {
+        return "FileSystemFileEntry";
+      }
+    }
+    class FileSystemDirectoryEntry extends FileSystemEntry {
+      createReader() {
+        return new FileSystemDirectoryReader(entryToken, this);
+      }
+      get [Symbol.toStringTag]() {
+        return "FileSystemDirectoryEntry";
+      }
+    }
+    class FileSystemDirectoryReader {
+      constructor(t, dir) {
+        if (t !== entryToken) throw new TypeError("Illegal constructor");
+        Object.defineProperty(this, "__dir", { value: dir });
+      }
+      readEntries(success, failure) {
+        if (typeof failure !== "function") {
+          console.warn("readEntries: " + notSupported2().message);
+          return;
+        }
+        later(() => failure(notSupported2()));
+      }
+      get [Symbol.toStringTag]() {
+        return "FileSystemDirectoryReader";
       }
     }
     const transfer = (mode, items, effectAllowed, dropEffect) => new DataTransfer({ [token]: true, state: { mode, items, effectAllowed, dropEffect } });
@@ -8899,7 +8975,7 @@ input[type="range"] { height: 20px; margin: 2px; }
       const out = [];
       for (const it of Array.isArray(list) ? list : []) {
         const type = String(it[1] ?? "").toLowerCase();
-        if (it[0] === "file") out.push({ kind: "file", type, file: files.droppedFile(String(it[2] ?? ""), type, it[3], it[4], it[5]) });
+        if (it[0] === "file") out.push({ kind: "file", type, file: files.droppedFile(String(it[2] ?? ""), type, it[3], it[4], it[5], it[6] === 1 || it[6] === true) });
         else if (!out.some((i) => i.kind === "string" && i.type === type)) out.push({ kind: "string", type, data: String(it[2] ?? "") });
       }
       return out;
@@ -8952,6 +9028,10 @@ input[type="range"] { height: 20px; margin: 2px; }
     g2.DataTransfer ??= DataTransfer;
     g2.DataTransferItemList ??= DataTransferItemList;
     g2.DataTransferItem ??= DataTransferItem;
+    g2.FileSystemEntry ??= FileSystemEntry;
+    g2.FileSystemFileEntry ??= FileSystemFileEntry;
+    g2.FileSystemDirectoryEntry ??= FileSystemDirectoryEntry;
+    g2.FileSystemDirectoryReader ??= FileSystemDirectoryReader;
     return { dragEvent };
   }
 
@@ -9185,6 +9265,7 @@ input[type="range"] { height: 20px; margin: 2px; }
 
   // ../../core/bridge_api.js
   function orielApi({ invoke: invoke2, listeners, pendingEvents, platform: platform2, features: features2, label }) {
+    const rectOf2 = (r) => ({ x: +r.x || 0, y: +r.y || 0, width: +r.width || 0, height: +r.height || 0 });
     function listen(event, callback) {
       let set = listeners.get(event);
       if (!set) listeners.set(event, set = /* @__PURE__ */ new Set());
@@ -9274,8 +9355,11 @@ input[type="range"] { height: 20px; margin: 2px; }
       features: features2,
       invoke: invoke2,
       listen,
-      openExternal(url) {
-        return invoke2("open_external", { url });
+      // `type` (a MIME type, e.g. "video/x-matroska") opens it in an app for
+      // that type: Android's app chooser, the desktop's default app; the
+      // browser otherwise.
+      openExternal(url, options = {}) {
+        return invoke2("open_external", { url, type: options.type || null });
       },
       permissions: Object.freeze({
         query(name) {
@@ -9386,15 +9470,42 @@ input[type="range"] { height: 20px; margin: 2px; }
           return invoke2("bluetooth:stop", { id: typeof id === "object" && id ? id.id : id });
         }
       }),
+      // oriel.video (features.video): a native player over this window, or
+      // embedded over a rectangle of the page (rect, in CSS pixels; setRect
+      // follows the layout). play({ url, title, rect }) resolves once it
+      // shows; then "video:ended", "video:error" ({ url, message }),
+      // "video:fullscreen" ({ url, fullscreen }), "video:audio-unsupported"
+      // ({ url }; Android: it plays without sound) and "video:closed" ({ url }).
+      video: Object.freeze({
+        available: !!(features2 && features2.video),
+        play(options = {}) {
+          const args = { url: options.url, title: options.title || "", label: label() || "main" };
+          if (options.rect) args.rect = rectOf2(options.rect);
+          return invoke2("video:play", args);
+        },
+        setRect(rect) {
+          return invoke2("video:rect", { rect: rectOf2(rect) });
+        },
+        setFullscreen(on) {
+          return invoke2("video:fullscreen", { on: !!on });
+        },
+        setVisible(on) {
+          return invoke2("video:visible", { on: !!on });
+        },
+        close() {
+          return invoke2("video:close", {});
+        }
+      }),
       deepLink: Object.freeze({
         current() {
           return invoke2("deep_link:current", {});
         }
       }),
-      // Where a dropped file lives now, for a trusted app that sends it on
-      // (docs/drag-and-drop.md): a path string, or null when the file is
-      // gone or changed, or has no drop handle (only the native renderer's
-      // dropped Files carry `handle`; a WebView's never do).
+      // Where a dropped file or folder lives now, for a trusted app that sends
+      // it on (docs/drag-and-drop.md): a path string, or null when it is gone
+      // or changed, or has no drop handle (only the native renderer's dropped
+      // Files and webkitGetAsEntry() entries carry `handle`; a WebView's never
+      // do).
       drop: Object.freeze({
         async path(f) {
           const handle = typeof f === "number" ? f : f && f.handle;

@@ -840,8 +840,8 @@ pub fn typescriptWithOptions(comptime Commands: type, comptime Events: type, com
             \\}
             \\
             \\export interface DropApi {
-            \\  /** Where a dropped file lives now (native renderer: its File's `handle`); null when it's gone or changed, or has no handle (a WebView's). */
-            \\  path(file: File | number): Promise<string | null>;
+            \\  /** Where a dropped file or folder lives now (native renderer: its File's or entry's `handle`); null when it's gone or changed, or has no handle (a WebView's). */
+            \\  path(file: File | FileSystemEntry | number): Promise<string | null>;
             \\}
             \\
             \\export interface BluetoothCapabilities {
@@ -982,7 +982,7 @@ pub fn typescriptWithOptions(comptime Commands: type, comptime Events: type, com
             \\export const video: VideoApi = (globalThis as any).oriel?.video;
             \\/** Built-in OS permissions API. */
             \\export const permissions: PermissionsApi = (globalThis as any).oriel?.permissions;
-            \\/** Dropped files' paths (oriel.drop.path; native renderer). */
+            \\/** Dropped files' and folders' paths (oriel.drop.path; native renderer). */
             \\export const drop: DropApi = (globalThis as any).oriel?.drop;
             \\/** The OS and CPU the app was built for: `platform.os === "android"`. */
             \\export const platform: Platform = (globalThis as any).oriel?.platform;

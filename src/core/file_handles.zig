@@ -12,6 +12,10 @@
 //! size and mtime again, and a file that changed since it was added reads
 //! as NotReadable.
 //!
+//! A drop may also keep a folder (`addDroppedPath`): an open directory
+//! descriptor that reads no bytes and answers only `nativePath`, so a
+//! trusted app can walk the folder in Zig. Nothing else opens one.
+//!
 //! Linux and Android (Linux syscalls), macOS and iOS (libc: Zig's std has
 //! no portable fstat), Windows (kernel32: a file HANDLE). Elsewhere the
 //! table exists, so the engine compiles, but nothing can be added.
@@ -88,6 +92,10 @@ pub const Entry = struct {
     size: u64,
     /// Modification time, ns since the epoch.
     mtime_ns: i128,
+    /// A folder (`addDroppedPath` only): size 0, and nothing to read or to
+    /// compare against a snapshot, since a folder's mtime moves with every
+    /// file added to it. Its path is all it gives.
+    dir: bool = false,
 
     /// lastModified for File: ms since the epoch.
     pub fn mtimeMs(e: Entry) i64 {
@@ -129,13 +137,30 @@ pub const FileHandles = struct {
     }
 
     /// Open a file read-only and keep it: its handle, or null when it isn't
-    /// a regular file (a directory, a FIFO: drops skip them).
+    /// a regular file (a directory, a FIFO; folders go through
+    /// `addDroppedPath`).
     pub fn addPath(d: *FileHandles, path: [:0]const u8) Error!?u32 {
         if (!supported) return error.Unsupported;
         const fd = openRead(path) orelse return error.OpenFailed;
         errdefer closeFd(fd);
         const st = try stat(fd);
         if (!st.regular) {
+            closeFd(fd);
+            return null;
+        }
+        return try d.keep(fd, st);
+    }
+
+    /// Open a dropped path read-only and keep it: its handle, or null when
+    /// it is neither a regular file nor a folder (a FIFO, a device). A
+    /// folder's `info(h).?.dir` is true. Only the drop backends call this,
+    /// on a path the OS gave for a drag the user made.
+    pub fn addDroppedPath(d: *FileHandles, path: [:0]const u8) Error!?u32 {
+        if (!supported) return error.Unsupported;
+        const fd = openRead(path) orelse return error.OpenFailed;
+        errdefer closeFd(fd);
+        const st = try stat(fd);
+        if (!st.regular and !st.dir) {
             closeFd(fd);
             return null;
         }
@@ -154,7 +179,7 @@ pub const FileHandles = struct {
         }
         const handle = d.next;
         d.next +%= 1;
-        d.entries.putAssumeCapacity(handle, .{ .fd = fd, .size = st.size, .mtime_ns = st.mtime_ns });
+        d.entries.putAssumeCapacity(handle, .{ .fd = fd, .size = if (st.dir) 0 else st.size, .mtime_ns = st.mtime_ns, .dir = st.dir });
         return handle;
     }
 
@@ -171,6 +196,7 @@ pub const FileHandles = struct {
         std.Io.Threaded.mutexLock(&d.mutex);
         defer std.Io.Threaded.mutexUnlock(&d.mutex);
         var e = d.entries.get(handle) orelse return error.BadHandle;
+        if (e.dir) return error.NotAFile;
         try check(e);
         if (windows) {
             const process = win.GetCurrentProcess();
@@ -304,7 +330,7 @@ pub const FileHandles = struct {
     }
 };
 
-const Stat = struct { regular: bool, size: u64, mtime_ns: i128 };
+const Stat = struct { regular: bool, dir: bool = false, size: u64, mtime_ns: i128 };
 
 /// Open `path` read-only (null on failure). NONBLOCK: a FIFO dropped by
 /// mistake doesn't hang the UI thread in open (it's then refused as not
@@ -337,6 +363,7 @@ fn stat(fd: Fd) Error!Stat {
         const ft = (@as(i128, info.written.high) << 32) | info.written.low;
         return .{
             .regular = info.attributes & (win.FILE_ATTRIBUTE_DIRECTORY | win.FILE_ATTRIBUTE_DEVICE) == 0,
+            .dir = info.attributes & win.FILE_ATTRIBUTE_DIRECTORY != 0,
             .size = (@as(u64, info.size_high) << 32) | info.size_low,
             .mtime_ns = (ft - win.epoch_delta) * 100,
         };
@@ -347,6 +374,7 @@ fn stat(fd: Fd) Error!Stat {
         const m = st.mtime();
         return .{
             .regular = st.mode & std.c.S.IFMT == std.c.S.IFREG,
+            .dir = st.mode & std.c.S.IFMT == std.c.S.IFDIR,
             .size = @intCast(@max(st.size, 0)),
             .mtime_ns = @as(i128, m.sec) * std.time.ns_per_s + m.nsec,
         };
@@ -356,13 +384,15 @@ fn stat(fd: Fd) Error!Stat {
     if (linux.errno(rc) != .SUCCESS) return error.NotReadable;
     return .{
         .regular = linux.S.ISREG(st.mode),
+        .dir = linux.S.ISDIR(st.mode),
         .size = st.size,
         .mtime_ns = @as(i128, st.mtime.sec) * std.time.ns_per_s + st.mtime.nsec,
     };
 }
 
-/// The file is still what was added.
+/// The file is still what was added (a folder has no snapshot).
 fn check(e: Entry) Error!void {
+    if (e.dir) return;
     const st = try stat(e.fd);
     if (st.size != e.size or st.mtime_ns != e.mtime_ns) return error.NotReadable;
 }
@@ -528,6 +558,87 @@ test "FileHandles: a directory is not a file" {
     try testing.expectError(error.NotAFile, d.addFd(openRead(path).?));
     // A path that isn't there.
     try testing.expectError(error.OpenFailed, d.addPath("/nonexistent/oriel-drop-test"));
+}
+
+test "FileHandles: a dropped folder is kept for its path, never read" {
+    if (!supported) return error.SkipZigTest;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(testing.io, "dir");
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "dir/inside.txt", .data = "x" });
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "plain.txt", .data = "abc" });
+    const dir_path = try tmpPath(&tmp, "dir");
+    defer testing.allocator.free(dir_path);
+    const file_path = try tmpPath(&tmp, "plain.txt");
+    defer testing.allocator.free(file_path);
+
+    var d: FileHandles = .init(testing.allocator);
+    defer d.deinit();
+    const h = (try d.addDroppedPath(dir_path)).?;
+    const info = d.info(h).?;
+    try testing.expect(info.dir);
+    try testing.expectEqual(@as(u64, 0), info.size);
+
+    // A file through the same door is still a file.
+    const hf = (try d.addDroppedPath(file_path)).?;
+    try testing.expect(!d.info(hf).?.dir);
+    try testing.expectEqual(@as(u64, 3), d.info(hf).?.size);
+
+    // No bytes, no duplicate: a folder isn't something to read.
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(testing.allocator);
+    try testing.expectError(error.NotAFile, d.read(h, 0, 1, &out));
+    try testing.expectError(error.NotAFile, d.duplicate(h));
+    try testing.expectEqual(@as(usize, 0), out.items.len);
+
+    // The folder's path, as for a file.
+    const got = try d.nativePath(testing.allocator, h);
+    defer testing.allocator.free(got);
+    try testing.expect(std.mem.endsWith(u8, got, std.fs.path.sep_str ++ "dir"));
+    if (!windows) try testing.expectEqualStrings(dir_path, got);
+
+    // Files added to the folder (its mtime moves) don't make it "changed".
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "dir/later.txt", .data = "y" });
+    const again = try d.nativePath(testing.allocator, h);
+    defer testing.allocator.free(again);
+    try testing.expectEqualStrings(got, again);
+
+    // The path is also what answers for an unknown or released handle: none.
+    d.release(h);
+    try testing.expectError(error.BadHandle, d.nativePath(testing.allocator, h));
+
+    // Not there: the open fails, nothing is kept.
+    const before = d.count();
+    try testing.expectError(error.OpenFailed, d.addDroppedPath("/nonexistent/oriel-drop-test"));
+    try testing.expectEqual(before, d.count());
+}
+
+test "FileHandles: a folder deleted after the drop has no path (Linux)" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(testing.io, "gone");
+    const path = try tmpPath(&tmp, "gone");
+    defer testing.allocator.free(path);
+    var d: FileHandles = .init(testing.allocator);
+    defer d.deinit();
+    const h = (try d.addDroppedPath(path)).?;
+    try tmp.dir.deleteDir(testing.io, "gone");
+    try testing.expectError(error.NotReadable, d.nativePath(testing.allocator, h));
+}
+
+test "FileHandles: a dropped FIFO is neither a file nor a folder (Linux)" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try tmpPath(&tmp, "pipe");
+    defer testing.allocator.free(path);
+    // S_IFIFO | 0600
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.mknod(path, 0o010600, 0)));
+    var d: FileHandles = .init(testing.allocator);
+    defer d.deinit();
+    try testing.expect(try d.addDroppedPath(path) == null);
+    try testing.expectEqual(@as(usize, 0), d.count());
 }
 
 test "FileHandles: path follows a kept file (Windows)" {

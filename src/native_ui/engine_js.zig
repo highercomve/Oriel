@@ -350,6 +350,85 @@ test "drops: drop:path answers the file's path, then null once it is gone" {
     try std.testing.expectEqualStrings("null", try e.dropPathCommand(arena, args_released));
 }
 
+test "drops: a dropped folder reaches the page as a directory entry, and drop:path answers its path" {
+    if (!@import("build_options").native_ui) return error.SkipZigTest;
+    if (comptime !(@import("builtin").os.tag == .linux or @import("builtin").os.tag == .windows)) return error.SkipZigTest;
+    const Stub = struct {
+        fn measure(_: *anyopaque, _: *Node, _: f32, out: *[2]f32) void {
+            out.* = .{ 0, 0 };
+        }
+        fn none(_: *anyopaque) void {}
+        fn removed(_: *anyopaque, _: *Node) void {}
+        fn timer(_: *anyopaque, _: *Engine, _: u32, _: u32) void {}
+        fn invoke(_: *anyopaque, _: *Engine, _: u32, _: []const u8, _: []const u8) void {}
+        fn focus(_: *anyopaque, _: *Node) void {}
+    };
+    var ctx: u8 = 0;
+    const e = try Engine.create(std.testing.allocator, .{
+        .ctx = &ctx,
+        .measure = Stub.measure,
+        .laid_out = Stub.none,
+        .removed = Stub.removed,
+        .add_timer = Stub.timer,
+        .invoke = Stub.invoke,
+        .focus = Stub.focus,
+    }, &.{}, "{}", "main", "app://app/index.html", 400, 300);
+    defer e.destroy();
+    e.boot(false, false);
+
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(std.testing.io, "Footage");
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "clip.mp4", .data = "abc" });
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root = path_buf[0..try tmp.dir.realPath(std.testing.io, &path_buf)];
+    const sep = std.fs.path.sep_str;
+    const dir_path = try std.fmt.allocPrintSentinel(arena, "{s}" ++ sep ++ "Footage", .{root}, 0);
+    const file_path = try std.fmt.allocPrintSentinel(arena, "{s}" ++ sep ++ "clip.mp4", .{root}, 0);
+    const dir_handle = (try e.drops.addDroppedPath(dir_path)).?;
+    const file_handle = (try e.drops.addDroppedPath(file_path)).?;
+
+    // The page: a drop zone (the body) that records what it was given.
+    try std.testing.expect(e.call(
+        \\document.addEventListener("dragover", (ev) => ev.preventDefault());
+        \\document.addEventListener("drop", (ev) => {
+        \\  ev.preventDefault();
+        \\  globalThis.seen = [...ev.dataTransfer.items].map((i) => {
+        \\    const en = i.webkitGetAsEntry();
+        \\    return [en.isDirectory, en.name, en.fullPath, en.handle].join();
+        \\  }).join("|") + "#" + [...ev.dataTransfer.files].map((f) => f.name + ":" + f.size + ":" + f.type).join("|");
+        \\});
+        \\true
+    ));
+
+    // The drop, as a backend writes it: a file and a folder.
+    var items: std.ArrayList(u8) = .empty;
+    try drop.writeFileItem(arena, &items, "video/mp4", "clip.mp4", e.drops.info(file_handle).?, file_handle);
+    try items.append(arena, ',');
+    try drop.writeFileItem(arena, &items, "", "Footage", e.drops.info(dir_handle).?, dir_handle);
+    const enter = "[\"enter\",10,10,7,1,0,1,[[\"file\",\"\"],[\"file\",\"\"]]]";
+    try std.testing.expectEqual(@as(u8, 1), e.dragEvent(0, enter));
+    const drop_json = try std.fmt.allocPrint(arena, "[\"drop\",10,10,7,1,0,1,[{s}]]", .{items.items});
+    try std.testing.expectEqual(@as(u8, 1), e.dragEvent(0, drop_json));
+    const expected = try std.fmt.allocPrintSentinel(arena, "globalThis.seen === \"false,clip.mp4,/clip.mp4,{d}|true,Footage,/Footage,{d}#clip.mp4:3:video/mp4|Footage:0:\"", .{ file_handle, dir_handle }, 0);
+    try std.testing.expect(e.call(expected));
+
+    // The folder's path is what drop:path answers (null for a handle nothing
+    // dropped); no bytes of it can be read.
+    const args = try std.fmt.allocPrint(arena, "{{\"handle\":{d}}}", .{dir_handle});
+    const answer = try e.dropPathCommand(arena, args);
+    try std.testing.expect(std.mem.endsWith(u8, answer, if (comptime @import("builtin").os.tag == .windows) "\\\\Footage\"" else "/Footage\""));
+    try std.testing.expectEqualStrings("null", try e.dropPathCommand(arena, "{\"handle\":999}"));
+    var buf: std.ArrayList(u8) = .empty;
+    defer buf.deinit(std.testing.allocator);
+    try std.testing.expectEqualStrings("NotReadableError", e.fileReadInto(.{ .req_id = 1, .handle = dir_handle, .offset = 0, .len = 3 }, &buf).?);
+    try std.testing.expectEqual(@as(usize, 0), buf.items.len);
+}
+
 test "evalRefusal: script-src, else default-src, without 'unsafe-eval'" {
     var buf: [512]u8 = undefined;
     try std.testing.expect(evalRefusal(&buf, null) == null);
@@ -1001,7 +1080,7 @@ pub const Engine = struct {
         const len = r.len orelse return "NotReadableError";
         e.drops.read(r.handle, offset, len, buf) catch |err| switch (err) {
             error.BadHandle => return "NotFoundError",
-            error.NotReadable => return "NotReadableError",
+            error.NotReadable, error.NotAFile => return "NotReadableError", // (a folder has no bytes)
             else => {
                 log.warn("native ui: a dropped file's read: {s}", .{@errorName(err)});
                 return "NotReadableError";

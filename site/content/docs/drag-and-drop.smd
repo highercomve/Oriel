@@ -1,6 +1,6 @@
 ---
 .title = "Drag and drop",
-.description = "Files, text and links dragged from other apps into the page, with the browser's DragEvent, DataTransfer and File API, in both renderers.",
+.description = "Files, folders, text and links dragged from other apps into the page, with the browser's DragEvent, DataTransfer and File API, in both renderers.",
 .date = .date("2026-10-12T00:00:00"),
 .authors = ["Oriel"],
 .layout = "docs.shtml",
@@ -11,13 +11,16 @@ or a link from a browser onto the app's window, and the page gets the same
 events a browser page gets: `dragenter`, `dragover`, `dragleave` and `drop`,
 with a `DataTransfer` holding the text and the dropped files as `File`
 objects. There is nothing to turn on and no Oriel API to learn: write the
-drop zone as for the web.
+drop zone as for the web. A dropped folder arrives as in a browser too (a
+`File` flagged as a directory, a directory entry from `webkitGetAsEntry()`),
+and `oriel.drop.path` gives a trusted app its path to walk in Zig.
 
 In the web view, the system's web view handles drops itself. In the
 [native renderer]($link.page('docs/native-renderer')), Oriel implements the
 same API: each platform's drop target feeds the page, and dropped files are
 opened read-only when they land, so the page reads their bytes without ever
-seeing a path.
+seeing a path. Dropped folders are held open the same way, for their path
+only.
 
 This page covers drops **into** the page. To let the user pick files with a
 dialog, use [Dialogs]($link.page('docs/dialogs')); for files other apps
@@ -30,6 +33,7 @@ share with yours, [Share]($link.page('docs/share')).
 | Web view: drops into the page | WebKitGTK | WebView2 | WKWebView | WKWebView (iPad; in-app on iPhone) | Android WebView |
 | Native renderer: drops into the page | `GtkDropTargetAsync` | OLE `IDropTarget` | `NSDraggingDestination` | `UIDropInteraction` (iPad; in-app on iPhone) | `View.onDragEvent` |
 | Native renderer: files | Files with a local path | Yes | Yes (while the drag's sandbox grant holds) | Yes, by data type (Photos images too) | `content://` URIs, with the drag's permissions |
+| Native renderer: folders | Folders with a local path | Yes | Yes (while the drag's sandbox grant holds) | Not delivered | Not delivered |
 | Native renderer: `oriel.drop.path` | Yes | Yes | Yes | While iOS keeps the file | When the URI is a file |
 
 No build flag and no permission. Not available in either renderer's
@@ -38,11 +42,15 @@ Oriel-specific part, on any platform:
 - **Drags out of the page** to other apps, and in-page HTML5 drag and drop
   (`draggable`, `dragstart`, `drag`, `dragend`) in the native renderer.
   The web view's own engine handles in-page dragging.
-- **Folders.** The native renderer skips directories; files only.
+- **Walking a folder in the page.** A dropped folder has no contents there:
+  `createReader().readEntries()` fails with `NotSupportedError`, and nothing
+  reads a file inside it. Pass its path to Zig with `oriel.drop.path` and
+  walk it there ([Hand a dropped folder to Zig](#example-folder)). Folders
+  don't arrive on iOS and Android.
 - **Virtual files** (Outlook attachments, macOS file promises from Photos
   or Mail on the desktop) and Linux files without a local path (gvfs).
-- `webkitGetAsEntry()`, Blob URLs (`URL.createObjectURL`) and
-  `<input type=file>` in the native renderer.
+- Blob URLs (`URL.createObjectURL`) and `<input type=file>` drops in the
+  native renderer.
 
 # [Quick start]($heading.id('quick-start'))
 
@@ -133,7 +141,12 @@ hands that effect to the system, which shows the matching cursor.
 dropped file read-only and puts the descriptor into the engine's drop table
 (`src/native_ui/drop.zig`, which is `src/core/file_handles.zig`, shared with
 received shares): the page gets a `u32` handle, the file's name, MIME type,
-size and modification time, never its path. Then `drop` fires on the target
+size and modification time, never its path. A dropped folder is opened the
+same way (an open directory descriptor, on Windows a handle opened with
+backup semantics) and gets a handle and its name, flagged as a directory:
+size 0, no type, and nothing to read. Only `oriel.drop.path` turns either
+handle into a path, and no page call opens a path or lists a folder, so a
+page can only reach what the user dropped. Then `drop` fires on the target
 with a read-only `DataTransfer`. If the page doesn't cancel `drop` and the
 target is a text field, the text goes in as a native edit: the field takes
 the focus, `beforeinput` and `input` fire with `inputType`
@@ -214,6 +227,56 @@ zone.addEventListener("drop", async (e) => {
 });
 ```
 
+## [Hand a dropped folder to Zig]($heading.id('example-folder'))
+
+A folder arrives like a file, in `files` and in `items`, so a drop zone that
+takes folders and files together sees both. Tell them apart with
+`webkitGetAsEntry()` while the event runs, and send each folder's path to
+Zig, which walks it (an upload that keeps the folder's structure, for
+instance):
+
+```js
+zone.addEventListener("drop", async (e) => {
+  e.preventDefault();
+  const roots = [];
+  // Entries are readable only during the event: take them before any await.
+  for (const item of e.dataTransfer.items) {
+    const entry = item.kind === "file" ? item.webkitGetAsEntry() : null;
+    if (entry) roots.push(entry);
+  }
+  for (const entry of roots) {
+    const path = await window.oriel.drop.path(entry); // a File works too
+    if (!path) continue; // gone, or no path on this platform
+    if (entry.isDirectory) await window.oriel.invoke("upload_folder", { path });
+    else await window.oriel.invoke("upload_file", { path });
+  }
+});
+```
+
+```zig
+// src/main.zig: the page's commands
+pub const Commands = struct {
+    pub fn upload_folder(gpa: std.mem.Allocator, io: std.Io, args: struct { path: []const u8 }) ![]const Upload {
+        var dir = try std.Io.Dir.openDirAbsolute(io, args.path, .{ .iterate = true });
+        defer dir.close(io);
+        var walker = try dir.walk(gpa);
+        defer walker.deinit();
+        var files: std.ArrayList(Upload) = .empty;
+        while (try walker.next(io)) |entry| {
+            if (entry.kind != .file) continue;
+            const stat = try entry.dir.statFile(io, entry.basename, .{});
+            // entry.path is relative to the folder: the structure to keep.
+            try files.append(gpa, .{ .path = try gpa.dupe(u8, entry.path), .size = stat.size });
+        }
+        return files.items;
+    }
+};
+const Upload = struct { path: []const u8, size: u64 };
+```
+
+Without `webkitGetAsEntry()`, ask Zig: `oriel.drop.path` answers the path of
+a folder or a file alike, and `std.Io.Dir.statFile` says which it is.
+
 ## [Stop stray drops in the web view]($heading.id('example-prevent'))
 
 A page that has no drop zones can refuse every drop, as Electron apps do:
@@ -251,7 +314,7 @@ native renderer.
 | `types` | A frozen array: each string item's type, plus `"Files"` when any item is a file. Readable during the drag. |
 | `getData(format)` | The string of that type (`"text"` is `text/plain`; `"url"` the first URL of `text/uri-list`); `""` while protected |
 | `files` | A `FileList` of the dropped files; empty while protected |
-| `items` | A `DataTransferItemList` (`length`, `[i]`, iterable; `add`, `remove`, `clear` on a page's own `DataTransfer`) of `DataTransferItem` (`kind` `"string"` or `"file"`, `type`, `getAsString(callback)`, `getAsFile()`) |
+| `items` | A `DataTransferItemList` (`length`, `[i]`, iterable; `add`, `remove`, `clear` on a page's own `DataTransfer`) of `DataTransferItem` (`kind` `"string"` or `"file"`, `type`, `getAsString(callback)`, `getAsFile()`, `webkitGetAsEntry()`) |
 | `dropEffect` | `"none"`, `"copy"`, `"move"` or `"link"`; starts as the system's suggestion, set it in `dragover` |
 | `effectAllowed` | What the source allows (`"copy"`, `"copyMove"`, `"all"`, ...); settable only on a page's own `DataTransfer` |
 | `setData`, `clearData` | Only on a `new DataTransfer()` the page made |
@@ -263,17 +326,18 @@ native renderer.
 
 **What a drag carries.** Plain text as `text/plain`, a link as
 `text/uri-list` (and `text/plain`), HTML as `text/html`, files as `File`
-items. A drag with files lists only the files: the `file:` URIs or paths the
-source also offers are left out, as Chrome does, so a path never reaches the
-page that way. At most 4096 items and 16 MiB per string (larger ones are
-left out and logged).
+items, and folders as `File` items too (flagged as directories, see below).
+A drag with files lists only the files and folders: the `file:` URIs or
+paths the source also offers are left out, as Chrome does, so a path never
+reaches the page that way. At most 4096 items and 16 MiB per string (larger
+ones are left out and logged).
 
 ## [`File`, `Blob`, `FileReader`]($heading.id('file-api'))
 
 | API | Supported |
 |---|---|
 | `Blob` | `new Blob(parts, { type })` (strings as UTF-8, `ArrayBuffer`s, views, Blobs), `size`, `type`, `slice(start, end, type)`, `text()` (UTF-8), `arrayBuffer()`, `bytes()` |
-| `File` | `new File(bits, name, { type, lastModified })`, `name`, `lastModified`, `webkitRelativePath` (`""`); extensible (libraries add `path`). A dropped file also has `handle`, an opaque number for `oriel.drop.path` |
+| `File` | `new File(bits, name, { type, lastModified })`, `name`, `lastModified`, `webkitRelativePath` (`""`); extensible (libraries add `path`). A dropped file or folder also has `handle`, an opaque number for `oriel.drop.path` ([Folders](#folders)) |
 | `FileList` | `length`, `item(i)`, `[i]`, iterable |
 | `FileReader` | `readAsText` (UTF-8 only), `readAsArrayBuffer`, `readAsDataURL`, `readAsBinaryString`, `abort`, `readyState`, `result`, `error`; `loadstart`, `progress`, `load`, `error`, `abort`, `loadend` and their `on…` properties |
 
@@ -281,21 +345,53 @@ Errors are `DOMException`s: `NotReadableError` when the file changed or was
 removed since the drop or can't be read, `NotFoundError` when its handle is
 unknown. `stream()` isn't supported.
 
+## [Folders]($heading.id('folders'))
+
+A dropped folder is a `File` in `files` and in `items` (`kind` `"file"`), as
+Chrome and Safari list it: its `name` is the folder's name, `size` is 0,
+`type` is `""`, and `handle` is the number `oriel.drop.path` takes. Reading
+it (`text()`, `arrayBuffer()`, `FileReader`) rejects with
+`NotReadableError`: a folder has no bytes. Files and folders dropped together
+arrive in the order the source lists them. A drop zone that only wants files
+can skip the folders with `webkitGetAsEntry()`, below, or by asking Zig.
+
+`item.webkitGetAsEntry()` gives the browser's File and Directory Entries
+shape, while the `DataTransfer` is readable (during `drop`; later it's
+`null`, as in browsers). It is `null` for a string item.
+
+| Entry | Members |
+|---|---|
+| `FileSystemEntry` (a file's is a `FileSystemFileEntry`, a folder's a `FileSystemDirectoryEntry`) | `isFile`, `isDirectory`, `name`, `fullPath` (`"/"` and the name: the entry is the root of its drop, never a real path), `handle` (the File's, for `oriel.drop.path`) |
+| `FileSystemFileEntry` | `file(success, error)`: the `File`, to `success` as a microtask |
+| `FileSystemDirectoryEntry` | `createReader()` |
+| `FileSystemDirectoryReader` | `readEntries(success, error)`: always `error(NotSupportedError)` (and a `console.warn` when no `error` is given) |
+
+**Why the page can't list a folder.** Listing it would need a host call that
+opens names under the folder and a handle for each, an fd per file of a
+tree that may hold tens of thousands, and path rules for `..` and symlinks.
+The app's Zig code walks the folder from its path instead, with the OS's
+own access, and uploads or imports from there. Libraries that walk entries
+with `readEntries` (react-dropzone's file-selector with a folder) get the
+`NotSupportedError` rather than an empty folder.
+
 ## [`oriel.drop.path(file)`]($heading.id('drop-path'))
 
 ```ts
-oriel.drop.path(file: File | number): Promise<string | null>
+oriel.drop.path(file: File | FileSystemEntry | number): Promise<string | null>
 ```
 
-Where a dropped file lives now, for a trusted app that hands the file to
+Where a dropped file or folder lives now, for a trusted app that hands it to
 Zig (Electron's `webUtils.getPathForFile` is the precedent). Only the native
-renderer's dropped files have a handle; in the web view it answers `null`.
+renderer's dropped files and folders have a handle; in the web view it
+answers `null`.
 
-- **Argument.** A `File` from a `drop`, or its `handle`. Anything else
-  (a web view's `File`) answers `null`.
+- **Argument.** A `File` from a `drop`, a directory or file entry from
+  `webkitGetAsEntry()`, or a `handle`. Anything else (a web view's `File`,
+  a `File` the page made, a path string) answers `null`.
 - **Answer.** The path, or `null` when the handle is unknown or released,
-  the file was deleted or changed since the drop, or the platform has no
-  path for it.
+  the file was deleted or changed since the drop (a folder only when it was
+  deleted: adding files to it is no change), or the platform has no path
+  for it.
 - **Platforms.** The path of the descriptor the drop opened: Linux and
   Android (`/proc/self/fd/N`; on Android a `content://` URI whose stream
   isn't a file, or was copied, answers `null`), Windows
@@ -304,17 +400,22 @@ renderer's dropped files have a handle; in the web view it answers `null`.
 - **Security.** It goes through the bridge's command check
   ([`security.capabilities`]($link.page('docs/security'))) as the
   `drop:path` command. The path can only come from a drop the user made
-  into this window, and the handle dies with the window.
+  into this window, and the handle dies with the window. The page never
+  sends a path and nothing in the page can make a handle: files, folders and
+  entries get theirs from the OS's drop, in the engine, and the only
+  host call that takes one is this. A folder's path lets Zig walk that
+  folder, as the user's drop allowed; on macOS an app in the App Sandbox
+  may lose access to it by path once the drag's grant ends.
 
 ## [Platform details]($heading.id('platform-details'))
 
 | Platform | Native renderer |
 |---|---|
-| Linux | A `GtkDropTargetAsync` on the page's overlay (file lists, `text/plain`, `text/uri-list`, `text/html`); the native fields' own drop targets are removed. Files open by their local path; MIME types guessed by name. |
-| Windows | An OLE `IDropTarget` on the page's canvas, with `IDropTargetHelper` so Explorer's drag image keeps drawing; `CF_HDROP`, `CF_UNICODETEXT`, `UniformResourceLocatorW`, `HTML Format` (its fragment). Files open with `CreateFileW` (shared read, write and delete); MIME types from common extensions, then the registry's `Content Type`. The RichEdit fields' own targets are revoked. Windows' UIPI blocks drops from a non-elevated Explorer into an elevated app. |
-| macOS | The page's view registers file URLs, strings, URLs and HTML. Files open in `performDragOperation:`, while the drag's sandbox extension holds; MIME types from `UTType`. The source's mask maps Copy to copy, Link to link, Generic and Move to move. The field editors don't take drops. |
-| iOS | A `UIDropInteraction` on the page's view. An item with non-text data (an image, a PDF), or named text from Files, is a `File`; Photos images arrive as files; other text is `text/plain`; a link is both `text/uri-list` and `text/plain`. Each file opens in its load's completion handler, before iOS deletes the temporary copy. Move only when the session allows it. |
-| Android | `NuiView.onDragEvent`; drags over an `EditText` are forwarded to it. Android gives no source operations or modifiers: every operation is allowed and copy suggested, as Chrome does. Text, HTML and URI lists are strings, any other MIME type a file. On drop, `requestDragAndDropPermissions`, then each `content://` URI is opened on a worker; a stream that can't seek is copied into `cacheDir/oriel-dropped/`, opened and unlinked at once. |
+| Linux | A `GtkDropTargetAsync` on the page's overlay (file lists, `text/plain`, `text/uri-list`, `text/html`); the native fields' own drop targets are removed. Files and folders open by their local path; MIME types guessed by name. |
+| Windows | An OLE `IDropTarget` on the page's canvas, with `IDropTargetHelper` so Explorer's drag image keeps drawing; `CF_HDROP`, `CF_UNICODETEXT`, `UniformResourceLocatorW`, `HTML Format` (its fragment). Files and folders open with `CreateFileW` (shared read, write and delete; backup semantics for a folder); MIME types from common extensions, then the registry's `Content Type`. The RichEdit fields' own targets are revoked. Windows' UIPI blocks drops from a non-elevated Explorer into an elevated app. |
+| macOS | The page's view registers file URLs, strings, URLs and HTML. Files and folders open in `performDragOperation:`, while the drag's sandbox extension holds; MIME types from `UTType`. The source's mask maps Copy to copy, Link to link, Generic and Move to move. The field editors don't take drops. |
+| iOS | A `UIDropInteraction` on the page's view. An item with non-text data (an image, a PDF), or named text from Files, is a `File`; Photos images arrive as files; other text is `text/plain`; a link is both `text/uri-list` and `text/plain`. Each file opens in its load's completion handler, before iOS deletes the temporary copy. Folders aren't delivered: a copy that turns out to be a directory is skipped, and a folder dragged from Files has not been tried on a device. Move only when the session allows it. |
+| Android | `NuiView.onDragEvent`; drags over an `EditText` are forwarded to it. Android gives no source operations or modifiers: every operation is allowed and copy suggested, as Chrome does. Text, HTML and URI lists are strings, any other MIME type a file. On drop, `requestDragAndDropPermissions`, then each `content://` URI is opened on a worker; a stream that can't seek is copied into `cacheDir/oriel-dropped/`, opened and unlinked at once. Folders aren't delivered: Android drags carry `content://` documents, which are files, and a directory descriptor is skipped (nothing tried on a device). |
 
 ## [Migrating from 0.11]($heading.id('migrating'))
 
@@ -332,12 +433,19 @@ renderer's dropped files have a handle; in the web view it answers `null`.
   files in `drop`.
 - **`file.text()` rejects with `NotReadableError`.** The file was modified,
   moved or deleted after the drop; ask the user to drop it again.
-- **A folder dropped does nothing.** Directories are skipped in the native
-  renderer.
-- **`oriel.drop.path` answers `null`.** The file has no path any more (iOS's
-  temporary copies, Android content that isn't a file), or it's a web
-  view's `File`; read the file's bytes through the `File` instead.
-- **The log says `native ui: a dropped file: …`.** A file couldn't be
+- **A folder dropped shows up as an empty file.** It's a folder: `files`
+  lists it with size 0 and no type, and `text()` rejects. Check
+  `item.webkitGetAsEntry()?.isDirectory` in the drop, or send
+  `oriel.drop.path(file)` to Zig.
+- **`readEntries` fails with `NotSupportedError`.** The page can't list a
+  dropped folder; walk it in Zig from `oriel.drop.path`.
+- **A folder dropped on iOS or Android does nothing.** Neither platform
+  delivers folders.
+- **`oriel.drop.path` answers `null`.** The file or folder has no path any
+  more (deleted, iOS's temporary copies, Android content that isn't a file),
+  or it's a web view's `File`; read the file's bytes through the `File`
+  instead.
+- **The log says `native ui: a dropped file: …`.** A file or folder couldn't be
   opened (permissions, a device file); it's left out of the drop.
 
 # [Related]($heading.id('related'))

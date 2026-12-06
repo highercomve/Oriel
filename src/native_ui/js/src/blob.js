@@ -7,6 +7,11 @@
 // and its slices share one FileRef; once none is reachable any more, the
 // handle goes back to the engine (host.fileRelease).
 //
+// A dropped folder is a File too (as in browsers: `files` and `items` list
+// it): empty, typeless, flagged as a directory inside here, and reading it
+// fails with NotReadableError. Only its handle means anything: the app
+// turns it into the folder's path with oriel.drop.path.
+//
 // The host's side (optional: without fileRead, reading a dropped file
 // fails with NotReadableError):
 //   fileRead(reqId, handle, offset, length)  → later fileData(reqId, ArrayBuffer | null, errorName)
@@ -172,6 +177,8 @@ export function installBlob(g, host) {
   // All of a blob's bytes, one segment after another.
   async function readAll(blob) {
     const s = state.get(blob);
+    // A folder has no bytes to read, whatever its (empty) segments say.
+    if (s.directory) throw notReadable();
     const out = new Uint8Array(s.size);
     let at = 0;
     for (const seg of s.segs) {
@@ -257,15 +264,17 @@ export function installBlob(g, host) {
     get [Symbol.toStringTag]() { return "File"; }
   }
 
-  // A dropped file: its bytes are in the engine, under `handle`.
-  function droppedFile(name, type, size, lastModified, handle) {
+  // A dropped file: its bytes are in the engine, under `handle`. A folder
+  // (`directory`) has none: size 0, no type, and reading it rejects.
+  function droppedFile(name, type, size, lastModified, handle, directory = false) {
     const ref = { handle };
     released.register(ref, handle);
-    const length = Math.max(0, Math.trunc(+size) || 0);
+    const length = directory ? 0 : Math.max(0, Math.trunc(+size) || 0);
     const segs = length ? [{ ref, offset: 0, length }] : [];
-    const f = new File({ [internal]: true, segs }, name, { type, lastModified });
-    // An empty file still holds its handle until it goes.
+    const f = new File({ [internal]: true, segs }, name, { type: directory ? "" : type, lastModified });
+    // An empty file (or a folder) still holds its handle until it goes.
     if (!length) state.get(f).ref = ref;
+    if (directory) state.get(f).directory = true;
     // Opaque: only meaningful passed back to the engine (oriel.drop.path).
     f.handle = handle;
     return f;
@@ -389,5 +398,5 @@ export function installBlob(g, host) {
   g.File ??= File;
   g.FileList ??= FileList;
   g.FileReader ??= FileReader;
-  return { fileData, droppedFile, fileList, fromBase64, isBlob: (b) => state.has(b) };
+  return { fileData, droppedFile, fileList, fromBase64, isBlob: (b) => state.has(b), isDirectory: (f) => state.get(f)?.directory === true };
 }

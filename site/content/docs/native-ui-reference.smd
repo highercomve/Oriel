@@ -329,7 +329,7 @@ browsers force colors.
 | `hashchange` | `location.hash` changes |
 | `DOMContentLoaded`, `load` | After the document's scripts ran |
 | `load`, `error` | A `<link rel=stylesheet>` added after boot |
-| `dragenter`, `dragover`, `dragleave`, `drop` | A drag from another app ([Drag and drop]($link.page('docs/drag-and-drop'))) |
+| `dragenter`, `dragover`, `dragleave`, `drop` | A drag of files, folders, text or links from another app ([Drag and drop]($link.page('docs/drag-and-drop')); a dropped folder is a `File` flagged as a directory and a `webkitGetAsEntry()` directory entry, its path from `oriel.drop.path`) |
 
 Default actions are a browser's: a link's `href="#…"` sets the hash, a
 label clicks its control, a submit button submits its form, Space and Enter
