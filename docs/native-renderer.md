@@ -237,8 +237,10 @@ events, and the window, permissions, lifecycle, extensions and the other
 modules' page APIs are the same. Calls don't cross a process: the engine
 calls the platform's bridge directly (`nativeInvoke` in
 `src/platform/<os>/bridge.zig`), which checks the command against
-[`security.capabilities`](security.md) as for a web page,
-and answers on the main loop, never inside the call that asked.
+[`security.capabilities`](security.md) as for a web page
+(the page's own commands, too, when the app sets `security.local_commands`:
+anything unlisted is logged as `native page: blocked command` and rejects
+with `Forbidden`), and answers on the main loop, never inside the call that asked.
 
 **Security.** The page is the app's embedded code: the renderer loads only
 the app's own assets, never a remote URL, so there is no IPC token or

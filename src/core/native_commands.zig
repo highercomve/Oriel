@@ -43,3 +43,77 @@ pub fn dispatch(
     if (!ipc.isAsync(api.commands, cmd)) return ipc.dispatchRequest(api.commands, arena, request, io);
     return null;
 }
+
+const TestCommands = struct {
+    var calls: usize = 0;
+    pub fn ping(_: std.mem.Allocator) u32 {
+        calls += 1;
+        return 7;
+    }
+    pub fn other(_: std.mem.Allocator) u32 {
+        calls += 1;
+        return 8;
+    }
+    pub fn slow(_: std.mem.Allocator) u32 {
+        return 9;
+    }
+    pub const async_commands = .{"slow"};
+};
+
+/// Stands in for `native_ui.Engine`: only the drop table's two commands.
+const TestEngine = struct {
+    pub fn dropPathCommand(_: *TestEngine, arena: std.mem.Allocator, _: []const u8) anyerror![]const u8 {
+        return arena.dupe(u8, "\"/dropped\"");
+    }
+    pub fn pickedFileCommand(_: *TestEngine, arena: std.mem.Allocator, _: []const u8) anyerror![]const u8 {
+        return arena.dupe(u8, "\"picked\"");
+    }
+};
+
+fn testCall(comptime config: App.Config, cmd: []const u8) ?anyerror![]const u8 {
+    var engine: TestEngine = .{};
+    return dispatch(.{ .commands = TestCommands }, config, .{}, &engine, std.testing.allocator, security.app_origin ++ "/", "main", .{ .cmd = cmd }, "{}", null);
+}
+
+fn expectAnswer(comptime config: App.Config, cmd: []const u8, answer: []const u8) !void {
+    const result = testCall(config, cmd) orelse return error.TestUnexpectedResult;
+    const json = try result;
+    defer std.testing.allocator.free(json);
+    try std.testing.expectEqualStrings(answer, json);
+}
+
+fn expectForbidden(comptime config: App.Config, cmd: []const u8) !void {
+    const result = testCall(config, cmd) orelse return error.TestUnexpectedResult;
+    try std.testing.expectError(error.Forbidden, result);
+}
+
+test "native dispatch: no local_commands allows every command, as before" {
+    TestCommands.calls = 0;
+    const config: App.Config = .{ .app = .{ .id = "test" } };
+    try expectAnswer(config, "ping", "7");
+    try expectAnswer(config, "other", "8");
+    try expectAnswer(config, "drop:path", "\"/dropped\"");
+    try std.testing.expect(testCall(config, "slow") == null);
+}
+
+test "native dispatch: local_commands limits the page but not the runtime's commands" {
+    // The blocked-command warning is expected here.
+    const level = std.testing.log_level;
+    std.testing.log_level = .err;
+    defer std.testing.log_level = level;
+    TestCommands.calls = 0;
+    const config: App.Config = .{ .app = .{ .id = "test" }, .security = .{ .local_commands = &.{ "ping", "slow" } } };
+    try expectAnswer(config, "ping", "7");
+    try std.testing.expect(testCall(config, "slow") == null); // listed async: left to the bridge's worker pool
+    try expectForbidden(config, "other");
+    try expectForbidden(config, "open_external");
+    try expectForbidden(config, "permissions:request");
+    try expectAnswer(config, "drop:path", "\"/dropped\"");
+    try expectAnswer(config, "nui:picked_file", "\"picked\"");
+    // An unlisted async command is refused before it reaches a worker.
+    const only_ping: App.Config = .{ .app = .{ .id = "test" }, .security = .{ .local_commands = &.{"ping"} } };
+    try expectForbidden(only_ping, "slow");
+    // The window API answers by its own policy: allowed here, so it isn't Forbidden.
+    try expectAnswer(only_ping, "oriel:window:all", "[]");
+    try std.testing.expectEqual(@as(usize, 1), TestCommands.calls);
+}

@@ -8,7 +8,8 @@ Oriel's security model follows Tauri's. A window shows only the app's own
 pages and the origins the app lists; everything else is blocked or opened
 in the browser. Only pages the app trusts get `window.oriel`, and every call
 is checked against the exact origin of the page that sent it: the app's own
-pages may call every command, a remote origin only what a capability grants.
+pages may call every command unless `local_commands` limits them, a remote
+origin only what a capability grants.
 The app's pages carry a strict Content-Security-Policy, and the opt-in
 **isolation pattern** makes every call from them pass a hook the page can't
 reach, so an XSS or a compromised dependency can't call Zig on its own.
@@ -121,10 +122,40 @@ also covers. Without a secure random source there is no key and IPC is off
 
 **Capabilities.** After the token (and the isolation check),
 `security.commandAllowedForWindow` decides: the app's origins may call
-everything; a remote origin may call what a matching capability lists (all
-commands when `commands` is null), in the windows it lists. Events go only
-to pages that get the bridge. The page's `oriel.window` calls use the
-window API policy instead ([Windows](windows.md#policy)).
+everything, or only what `local_commands` lists when it is set (below); a
+remote origin may call what a matching capability lists (all commands when
+`commands` is null), in the windows it lists. Events go only to pages that
+get the bridge, and `local_commands` doesn't filter them. The page's
+`oriel.window` calls use the window API policy instead
+([Windows](windows.md#policy)).
+
+**Limiting the app's own page.** By default the app's own pages may call
+every command. An app whose page shows or loads content it doesn't fully
+control (a renderer for user documents, a bundled third-party script) can
+set `local_commands` to the list of commands that page may call; anything
+else is refused with `Forbidden`, in every window and on every platform, in
+the web view and in the native renderer, which both go through
+`security.commandAllowedForWindow`. A refused call is logged as `blocked
+command "x" from <page> (window: <label>)` in the web view and `native page:
+blocked command "x" (window: <label>)` in the native renderer, and the
+page's promise rejects with `Forbidden`. The list names the app's commands
+and the built-ins the page calls (`open_external`, `permissions:query`,
+`permissions:request`, `permissions:open_settings`, `deep_link:current`,
+`share:*`, `bluetooth:*`, `video:*`): a built-in is not on the list unless
+you add it. These are always allowed from the app's own pages, because the
+runtime's scripts send them themselves:
+
+| Always allowed | Why |
+|---|---|
+| `oriel:window:*` | The window API, governed by `window_api` instead. |
+| `events:ready` | What `listen` sends so events that came early (`deep-link`, `lifecycle`, `notification:action`, `share:received`) are delivered. |
+| `drop:path`, `nui:pick_file`, `nui:picked_file` | The native renderer's dropped files and `<input type=file>`. |
+| `oriel:agent:reply` | The dev agent's answers (development builds only). |
+
+`local_commands` only restricts the app's own origins (the app scheme and the
+dev server); capabilities stay as they are, and a remote origin never gets
+these for free. It is not per window: a rule for one window is a capability
+with `windows`. The isolation hook, when on, still sees every call first.
 
 **CSP.** The app scheme handler (`src/platform/<os>/scheme.zig`) adds
 `Content-Security-Policy` and `X-Content-Type-Options: nosniff` to every
@@ -198,6 +229,19 @@ in the window labeled `admin`, plus the `oriel.window` API. A page on
 `admin.partner.example` matches both and must carry both tokens; the bridge
 gives it both.
 
+### Limit what the app's own page can call
+
+```zig
+.security = .{
+    .local_commands = &.{ "open_document", "save_document", "open_external" },
+},
+```
+
+The page can call those three commands and nothing else of the app's;
+`oriel.permissions.request` or `oriel.share.send` reject with `Forbidden`
+until they are listed. `oriel.window` and the runtime's own calls
+(`events:ready`, drag and drop) keep working.
+
 ### No inline styles, cross-origin isolation
 
 ```zig
@@ -261,6 +305,7 @@ await openExternal("zoommtg://zoom.us/join?confno=123");
 | `csp` | `?[]const u8` | `security.default_csp` | The CSP of the app's pages; null sends none. |
 | `allowed_origins` | `[]const []const u8` | `&.{}` | Origins windows may show, without IPC. |
 | `capabilities` | `[]const Capability` | `&.{}` | Remote origins that get the bridge and may call commands (navigation to them is allowed too). |
+| `local_commands` | `?[]const []const u8` | `null` | Commands the app's own pages may call (plus the always-allowed ones, see "Limiting the app's own page"); null: all of them. |
 | `external_links` | `ExternalLinks` | `.open_in_browser` | `.open_in_browser`: user-initiated http(s), mailto and tel links outside the allowed origins open in the default app. `.deny`: blocked. |
 | `window_api` | `WindowApiPolicy` | `.{}` | The page's `oriel.window` API ([Windows](windows.md#policy)). |
 | `open_external_schemes` | `[]const []const u8` | `&.{ "http", "https", "mailto" }` | Schemes `openExternal` may open. |
@@ -361,7 +406,8 @@ and are resent once when the frame reloads.
 | `security.originMatches(pattern, origin) bool` | Exact, or a `*.` wildcard host. |
 | `security.Local` | The app's origins: `app_origin` plus `dev_origin` in dev builds. |
 | `security.navigation(sec, local, url, user_gesture) Navigation` | `.allow`, `.open_external` or `.block`. |
-| `security.commandAllowed(sec, local, page_url, cmd)`, `commandAllowedForWindow(..., window_label)` | The capability check. |
+| `security.commandAllowed(sec, local, page_url, cmd)`, `commandAllowedForWindow(..., window_label)` | The capability check, and `local_commands` for the app's own origins. |
+| `security.runtime_commands` | The commands the app's own pages may always call, whatever `local_commands` lists. |
 | `security.bridgeAllowedForWindow(sec, local, page_url, window_label)` | Whether that page gets the bridge (and events). |
 | `security.isWindowApiAllowed(...)`, `validateLabel`, `validateWindowUrl`, `validateWindowModification`, `validateWindowCount` | The window API's checks. |
 | `security.resolveWindowUrl(...)` | A window's URL, resolved against the dev server or the app origin. |
@@ -389,7 +435,7 @@ WebKit's default).
 |---|---|
 | `blocked navigation to https://...` | The origin isn't the app's, in `allowed_origins` or a capability. Add it, or open it with `openExternal`. |
 | `window.oriel` is undefined on a remote page | Only capability origins get the bridge; `allowed_origins` don't. |
-| `blocked command "x" from https://... (window: main)` and `Forbidden` | The capability doesn't list the command, or the window isn't in its `windows`. |
+| `blocked command "x" from https://... (window: main)` and `Forbidden` | The capability doesn't list the command, or the window isn't in its `windows`. From the app's own page (`native page: blocked command "x"` in the native renderer): the app set `local_commands` and the command isn't in it. |
 | `refused an IPC call without this page's token` | A call from a frame, or a page without a scope. |
 | A script or `fetch` is refused in production only | The CSP: dev builds have none. Add the source to your `csp` (e.g. `connect-src 'self' https://api.example.com`). |
 | Inline `onclick="..."` handlers don't run | No `'unsafe-inline'`; attach listeners from script. |

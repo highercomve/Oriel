@@ -6,7 +6,7 @@
 //!   mailto and tel links clicked by the user open in the system browser
 //!   (configurable).
 //! - **IPC scope** (Tauri "capabilities"): the app's own pages may call every
-//!   command. A remote origin may call commands only if a capability lists
+//!   command, or only `local_commands` when the app sets it. A remote origin may call commands only if a capability lists
 //!   it, and only the commands that capability names.
 //! - **Bridge injection**: `window.oriel` only exists on pages allowed to
 //!   use IPC.
@@ -42,6 +42,13 @@ pub const Security = struct {
     allowed_origins: []const []const u8 = &.{},
     /// Remote origins allowed to call commands (navigation to them is allowed too).
     capabilities: []const Capability = &.{},
+    /// Commands the app's own pages (`app://app`, the dev server in dev
+    /// builds; the native renderer's page) may call; null = all of them.
+    /// A list limits the page to those commands plus `runtime_commands` and
+    /// the window API (`window_api`); built-ins such as `open_external` or
+    /// `permissions:request` must be listed. Applies to every window, in
+    /// the web view and the native renderer alike.
+    local_commands: ?[]const []const u8 = null,
     /// What happens to links pointing outside the allowed origins.
     external_links: ExternalLinks = .open_in_browser,
     /// Policy for the window API (`oriel.window`).
@@ -229,6 +236,19 @@ test headerLines {
     try std.testing.expectEqualStrings("", bridgePrelude(.{}));
 }
 
+/// Prefix of the window API's commands (`oriel.window`); the window API
+/// policy (`WindowApiPolicy`) governs them, not `capabilities` or
+/// `local_commands`.
+pub const window_command_prefix = "oriel:window:";
+
+/// Commands the runtime's own scripts send, always allowed from the app's
+/// own pages whatever `local_commands` lists: `events:ready` (what `listen`
+/// sends so queued events are delivered), the native renderer's file plumbing
+/// (`drop:path`, `nui:pick_file`, `nui:picked_file`) and the dev agent's
+/// reply. They carry no app data and run no app code. Remote capabilities
+/// don't get them: a capability lists what it needs.
+pub const runtime_commands = [_][]const u8{ "events:ready", "drop:path", "nui:pick_file", "nui:picked_file", "oriel:agent:reply" };
+
 pub const Capability = struct {
     origin: []const u8,
     /// Commands this origin may call; null = all of them.
@@ -334,11 +354,21 @@ pub fn navigation(sec: Security, local: Local, url: []const u8, user_gesture: bo
     return .block;
 }
 
+/// Whether the app's own pages may call `command` under `local_commands`.
+fn localCommandAllowed(sec: Security, command: []const u8) bool {
+    const allowed = sec.local_commands orelse return true;
+    if (std.mem.startsWith(u8, command, window_command_prefix)) return true;
+    for (runtime_commands) |c| if (std.mem.eql(u8, c, command)) return true;
+    for (allowed) |c| if (std.mem.eql(u8, c, command)) return true;
+    return false;
+}
+
 /// Whether a page at `page_url` may call `command`, optionally scoping by window label.
+/// The app's own origins may call everything unless `local_commands` limits them.
 pub fn commandAllowedForWindow(sec: Security, local: Local, page_url: []const u8, command: []const u8, window_label: ?[]const u8) bool {
     var buf: [512]u8 = undefined;
     const o = origin(&buf, page_url) orelse return false;
-    if (local.contains(o)) return true;
+    if (local.contains(o)) return localCommandAllowed(sec, command);
     for (sec.capabilities) |c| {
         if (!originMatches(c.origin, o)) continue;
         if (c.windows) |allowed_windows| {
@@ -797,6 +827,57 @@ test commandAllowed {
     try std.testing.expect(commandAllowedForWindow(sec_win, local, "https://partner.example/page", "greet", "main"));
     try std.testing.expect(!commandAllowedForWindow(sec_win, local, "https://partner.example/page", "greet", "settings"));
     try std.testing.expect(!commandAllowedForWindow(sec_win, local, "https://partner.example/page", "greet", null));
+}
+
+test "local_commands limits the app's own pages" {
+    const page = app_origin ++ "/index.html";
+    const dev: Local = .{ .dev_origin = "http://localhost:5173" };
+
+    // Null (the default): everything, in any window, as before.
+    for ([_]?[]const u8{ "main", "other", null }) |w| {
+        try std.testing.expect(commandAllowedForWindow(.{}, .{}, page, "delete_all", w));
+        try std.testing.expect(commandAllowedForWindow(.{}, dev, "http://localhost:5173/", "open_external", w));
+    }
+
+    // A list: those commands only, from the app origin and the dev server.
+    const sec: Security = .{
+        .local_commands = &.{ "greet", "open_external" },
+        .capabilities = &.{.{ .origin = "https://partner.example", .commands = &.{"delete_all"} }},
+    };
+    for ([_]?[]const u8{ "main", "other", null }) |w| {
+        try std.testing.expect(commandAllowedForWindow(sec, dev, page, "greet", w));
+        try std.testing.expect(commandAllowedForWindow(sec, dev, "http://localhost:5173/x", "open_external", w));
+        try std.testing.expect(!commandAllowedForWindow(sec, dev, page, "delete_all", w));
+        try std.testing.expect(!commandAllowedForWindow(sec, dev, "http://localhost:5173/", "permissions:request", w));
+        try std.testing.expect(!commandAllowedForWindow(sec, dev, page, "Greet", w)); // exact names
+        try std.testing.expect(!commandAllowedForWindow(sec, dev, page, "", w));
+    }
+    // The dev server is only the app's own origin when `local` says so.
+    try std.testing.expect(!commandAllowedForWindow(sec, .{}, "http://localhost:5173/", "greet", "main"));
+    // Remote capabilities are unaffected, in both directions.
+    try std.testing.expect(commandAllowedForWindow(sec, dev, "https://partner.example/", "delete_all", "main"));
+    try std.testing.expect(!commandAllowedForWindow(sec, dev, "https://partner.example/", "greet", "main"));
+    try std.testing.expect(!commandAllowedForWindow(sec, dev, "https://evil.example/", "greet", "main"));
+
+    // An empty list allows only what the runtime needs.
+    const none: Security = .{ .local_commands = &.{} };
+    try std.testing.expect(!commandAllowedForWindow(none, .{}, page, "greet", "main"));
+    try std.testing.expect(!commandAllowedForWindow(none, .{}, page, "open_external", "main"));
+    try std.testing.expect(!commandAllowedForWindow(none, .{}, page, "permissions:query", "main"));
+}
+
+test "local_commands always lets the runtime's own commands through" {
+    const page = app_origin ++ "/";
+    const sec: Security = .{ .local_commands = &.{"greet"} };
+    for (runtime_commands) |cmd| try std.testing.expect(commandAllowedForWindow(sec, .{}, page, cmd, "main"));
+    try std.testing.expect(commandAllowedForWindow(sec, .{}, page, "oriel:window:open", "main"));
+    try std.testing.expect(commandAllowedForWindow(sec, .{}, page, "oriel:window:all", null));
+    // Other built-ins are the app's to allow.
+    for ([_][]const u8{ "open_external", "permissions:query", "permissions:request", "permissions:open_settings", "deep_link:current", "share:read", "share:send", "share:capabilities", "bluetooth:advertise", "video:play", "video:close" }) |cmd|
+        try std.testing.expect(!commandAllowedForWindow(sec, .{}, page, cmd, "main"));
+    // Remote origins never get the runtime's commands for free.
+    const remote: Security = .{ .local_commands = &.{"greet"}, .capabilities = &.{.{ .origin = "https://partner.example", .commands = &.{"greet"} }} };
+    try std.testing.expect(!commandAllowedForWindow(remote, .{}, "https://partner.example/", "events:ready", "main"));
 }
 
 test bridgePatterns {

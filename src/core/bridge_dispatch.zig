@@ -293,6 +293,45 @@ test "page dispatch: token, isolation and capability checks precede routing" {
     try std.testing.expect(TestTransport.pending == null);
 }
 
+test "page dispatch: local_commands limits the app's own page, not the runtime's commands" {
+    TestTransport.pending = null;
+    defer TestTransport.drain(true);
+    TestCommands.calls = 0;
+    const Limited = Dispatcher(.{ .commands = TestCommands }, .{ .app = .{ .id = "test" }, .security = .{ .local_commands = &.{ "ping", "fast" } } }, .{}, TestTransport);
+    var state: TestState = .{};
+    const t: TestTransport = .{ .state = &state };
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const token = try testToken(a);
+    const page = security.app_origin ++ "/";
+    // Listed commands run, queued or inline.
+    try Limited.run(t, std.testing.allocator, a, .{ .cmd = "ping", .token = token }, "{}", page, "main", 1);
+    TestTransport.drain(false);
+    try std.testing.expectEqualStrings("7", state.answer());
+    try Limited.run(t, std.testing.allocator, a, .{ .cmd = "fast", .token = token }, "{}", page, "main", 1);
+    try std.testing.expectEqualStrings("7", state.answer());
+    try std.testing.expectEqual(@as(usize, 2), TestCommands.calls);
+    // Unlisted app commands and built-ins reject before anything runs or queues.
+    for ([_][]const u8{ "fail", "background", "open_external", "permissions:query" }) |cmd| {
+        const replies = state.replies;
+        try Limited.run(t, std.testing.allocator, a, .{ .cmd = cmd, .token = token }, "{}", page, "main", 1);
+        try std.testing.expectEqualStrings("Forbidden", state.answer());
+        try std.testing.expect(state.failed);
+        try std.testing.expectEqual(replies + 1, state.replies);
+        try std.testing.expect(TestTransport.pending == null);
+        try std.testing.expectEqual(@as(usize, 0), state.refs);
+    }
+    // The runtime's own commands and the window API still run.
+    const ready_args = try std.json.parseFromSliceLeaky(std.json.Value, a, "{\"event\":\"no-such-event\"}", .{});
+    for ([_][]const u8{ "events:ready", "oriel:window:all" }, [_][]const u8{ "UnknownEvent", "[]" }) |cmd, answer| {
+        try Limited.run(t, std.testing.allocator, a, .{ .cmd = cmd, .token = token, .args = ready_args }, "{}", page, "main", 1);
+        TestTransport.drain(false);
+        try std.testing.expectEqualStrings(answer, state.answer());
+    }
+    try std.testing.expectEqual(@as(usize, 2), TestCommands.calls);
+}
+
 // Invalid lists and async/inline overlap are rejected by ipc.checkInlineCommands
 // at compile time (also reached by the native renderer through ipc.isAsync).
 test "page dispatch: inline settles before return without posting; capability denial still wins" {

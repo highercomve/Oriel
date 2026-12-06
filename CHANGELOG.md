@@ -2,6 +2,20 @@
 
 Notable changes in Oriel releases.
 
+## [Unreleased]
+
+### Added
+
+- `security.local_commands`: the commands the app's own page may call.
+  Null (the default) keeps every command open to it, as before; a list
+  refuses the rest with `Forbidden` (logged as `blocked command` in the web
+  view, `native page: blocked command` in the native renderer), on every
+  platform and in every window. Built-ins such as `open_external` and
+  `permissions:*` must be listed; `oriel:window:*`, `events:ready`,
+  `drop:path`, `nui:pick_file`, `nui:picked_file` and `oriel:agent:reply`
+  always pass (`security.runtime_commands`). Capabilities and events are
+  unchanged.
+
 ## [0.20.21] — 2026-12-01
 
 ### Added

@@ -104,7 +104,7 @@ fn optDim(v: ?c_int) error{InvalidArgs}!?c_int {
 }
 
 pub fn isWindowCommand(cmd: []const u8) bool {
-    return std.mem.startsWith(u8, cmd, "oriel:window:");
+    return std.mem.startsWith(u8, cmd, security.window_command_prefix);
 }
 
 pub fn dispatch(
