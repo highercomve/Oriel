@@ -73,6 +73,32 @@ scripts/headless.sh ./zig-out/bin/oriel-smoke --auto-quit      # Xvfb + private 
 SHOT=shot.png scripts/headless.sh ./zig-out/bin/my-app        # screenshot after 4 s
 ```
 
+### Testing the dev agent (`oriel agent`)
+
+Agent control drives a development build, so its end-to-end check builds one.
+With `-Dnative_ui` every app has a development build (it embeds the frontend,
+no dev server), `examples/showcase` included. Use this checkout's CLI, not
+the installed one, and the headless display (the agent never touches your
+desktop, but the app's window must not either):
+
+```sh
+zig build cli
+cd examples/showcase && zig build -Dnative_ui build-dev
+../../scripts/headless.sh sh -c '
+  ./zig-out/bin/oriel-showcase-dev & sleep 8
+  oriel=../../zig-out/bin/oriel
+  $oriel agent snapshot --interactive
+  $oriel agent click "role=tab[name=Notes]"
+  $oriel agent screenshot --out /tmp/shot.png      # look at the image
+  $oriel agent quit'
+```
+
+`GSK_RENDERER=cairo` is the native renderer's default on Linux. The agent's
+page half has Node tests on the runtime's linkedom DOM
+(`cd src/native_ui/js && node test/agent-runtime.test.mjs`), its pure Zig
+parts are in `src/core/agent_input.zig` (`zig build test`), and the engine's
+input (`src/native_ui/gtk.zig` `agentInput`) needs the display above.
+
 To test tray menus headlessly, the app owns `org.kde.StatusNotifierItem-<pid>-1` on the private bus:
 
 ```sh

@@ -452,7 +452,7 @@ and xtool (a device) or Xcode's simctl (the simulator). See
 Usage: oriel agent <command> [args] [--app <id>] [--window <label>]
 ```
 
-Drives the running dev build (`oriel dev`; Linux, macOS) through its control
+Drives the running dev build (`oriel dev`, with the web view or `-Dnative_ui`; Linux, macOS) through its control
 socket: `snapshot`, `text`, `screenshot`, `logs`, `windows`, `info`, `click`,
 `fill`, `type`, `press`, `hover`, `scroll`, `wait`, `eval`, `invoke`,
 `reload`, `quit`, `apps`, `call`, and `mcp` (the same as MCP tools on stdio:
@@ -494,7 +494,7 @@ above with a `build.zig.zon`.
 | Message | Fix |
 |---|---|
 | `error: no build.zig.zon in ... or any parent directory` | Run the command inside an app (or create one with `oriel init`). |
-| `error: this app has no frontend dev server ...` | The app has no `Frontend.dev` (the vanilla template): `oriel run`. |
+| `error: this app has no frontend dev server ...` | The app has no `Frontend.dev` (the vanilla template): `oriel run`, or `oriel dev -Dnative_ui`, which has a development build without one. |
 | `error: this project requires Node.js and npm (run: oriel setup node)` | No Node.js on PATH or in `~/.oriel/node`. |
 | `warning: failed to fetch WebView2Loader.dll` | Offline or blocked: download it by hand from NuGet and pass `-Dwebview2-loader=<path>`. |
 | A wrong-version Zig error | `oriel zig which` shows the Zig in use and why; unset `ORIEL_ZIG` or install the project's version with `oriel zig install`. |

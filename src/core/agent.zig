@@ -18,6 +18,13 @@
 //! `{"id": 1, "error": "..."}`. Page methods (`page_methods`) run in the
 //! window's page through `agent_runtime.js`, whose answer comes back as the
 //! `oriel:agent:reply` IPC command; the rest run here.
+//!
+//! With the native renderer (`-Dnative_ui`) the page methods that act
+//! (`click`, `hover`, `type`, `press`) work in two steps: the page says which
+//! element and where (`agent_input.Plan`), then the engine is given the input
+//! on the main thread (src/platform/linux/agent_native.zig), as its window's
+//! own handlers would. `eval` runs the expression by the engine's own script
+//! path, which the app's CSP doesn't refuse. Screenshots are GTK's.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -25,6 +32,7 @@ const App = @import("App.zig");
 const heap = @import("heap.zig");
 const internal = @import("internal.zig");
 const ipc = @import("ipc.zig");
+const agent_input = @import("agent_input.zig");
 const platform = @import("../platform/platform.zig");
 const target = @import("target.zig");
 const build_opts = @import("build_options");
@@ -292,6 +300,10 @@ fn call(arena: std.mem.Allocator, method: []const u8, params: std.json.Value) ![
         }.f);
         return "true";
     }
+    if (comptime build_opts.native_ui) {
+        if (agent_input.isInputMethod(method)) return nativeInput(arena, method, params);
+        if (std.mem.eql(u8, method, "eval")) return nativeEval(arena, params);
+    }
     for (page_methods) |m| if (std.mem.eql(u8, m, method)) return pageCall(arena, method, params);
     return fail(arena, "unknown method \"{s}\" (methods: ping, windows, app_logs, screenshot, quit, {s})", .{ method, page_method_list });
 }
@@ -464,35 +476,124 @@ fn reply(arena: std.mem.Allocator, request: ipc.Request) anyerror![]u8 {
 }
 
 fn pageCall(arena: std.mem.Allocator, method: []const u8, params: std.json.Value) ![]const u8 {
+    return pageCallAs(arena, method, method, params);
+}
+
+/// How long a call may take: `timeout_ms`, within limits.
+fn timeoutOf(params: std.json.Value) u32 {
+    return @intCast(std.math.clamp(intParam(params, "timeout_ms") orelse default_timeout_ms, 100, 120_000));
+}
+
+/// Run `js_method` of agent_runtime.js in the window's page; `what` names
+/// the call in errors.
+fn pageCallAs(arena: std.mem.Allocator, what: []const u8, js_method: []const u8, params: std.json.Value) ![]const u8 {
     const label = try windowParam(arena, params);
     const id = reserve() orelse return fail(arena, "too many calls in flight", .{});
-    var timeout: u32 = @intCast(std.math.clamp(intParam(params, "timeout_ms") orelse default_timeout_ms, 100, 120_000));
-    if (std.mem.eql(u8, method, "wait_for")) timeout +|= 2000; // the page's own timeout first
+    var timeout = timeoutOf(params);
+    if (std.mem.eql(u8, what, "wait_for")) timeout +|= 2000; // the page's own timeout first
     errdefer release(id);
     var script: std.Io.Writer.Allocating = .init(arena);
     const w = &script.writer;
     try w.writeAll(runtime_js);
     try w.print("\n;window.__oriel_agent.run({d},", .{id});
-    try std.json.Stringify.value(method, .{}, w);
+    try std.json.Stringify.value(js_method, .{}, w);
     try w.writeByte(',');
     try std.json.Stringify.value(params, .{}, w);
     try w.writeAll(");\n");
     const z = try script.toOwnedSliceSentinel(0);
     platform.evalJsByLabel(label, z);
-    return await_(arena, id, timeout, method);
+    return await_(arena, id, timeout, what);
+}
+
+// ---------------------------------------------------------------------------
+// The native renderer (-Dnative_ui): input and eval through the engine
+// ---------------------------------------------------------------------------
+
+/// The engine's input and checked eval, where the platform has them.
+const native = if (target.is_desktop_linux and build_opts.native_ui) @import("../platform/linux/agent_native.zig") else struct {
+    pub const supported = false;
+};
+
+/// `click`, `hover`, `type` or `press`: the page names the element and its
+/// place, the engine gets the input.
+fn nativeInput(arena: std.mem.Allocator, method: []const u8, params: std.json.Value) ![]const u8 {
+    const label = try windowParam(arena, params);
+    if (!native.supported) return fail(arena, "{s} isn't supported with the native renderer on {s} yet", .{ method, target.name });
+    const key_spec = stringParam(params, "key") orelse "";
+    // What can be refused is refused before the page is asked.
+    const key: agent_input.Key = if (std.mem.eql(u8, method, "press"))
+        agent_input.parseKey(key_spec) catch |err| return fail(arena, "bad key \"{s}\": {s} (as in Enter, Tab, Control+a, Shift+ArrowLeft)", .{ key_spec, @errorName(err) })
+    else
+        .{ .name = "" };
+    const text = stringParam(params, "text");
+    if (std.mem.eql(u8, method, "type") and text == null) return fail(arena, "type needs the text", .{});
+
+    const js_method = try std.fmt.allocPrint(arena, "native_{s}", .{method});
+    const plan_json = try pageCallAs(arena, method, js_method, params);
+    const plan = agent_input.parsePlan(arena, plan_json) catch |err| return switch (err) {
+        error.OutOfMemory => error.OutOfMemory,
+        else => fail(arena, "{s}: the page's answer wasn't understood: {s}", .{ method, plan_json }),
+    };
+
+    const in: agent_input.Input = if (std.mem.eql(u8, method, "click"))
+        .{ .click = .{ .x = plan.x, .y = plan.y, .count = if (boolParam(params, "double")) 2 else 1, .target = plan.id } }
+    else if (std.mem.eql(u8, method, "hover"))
+        .{ .hover = .{ .x = plan.x, .y = plan.y } }
+    else if (std.mem.eql(u8, method, "type"))
+        .{ .text = .{ .id = plan.id, .text = text.? } }
+    else
+        .{ .key = .{ .id = plan.id, .name = key.name, .mods = key.mods } };
+
+    const id = reserve() orelse return fail(arena, "too many calls in flight", .{});
+    native.run(id, label, in) catch |err| {
+        release(id);
+        return err;
+    };
+    const outcome_json = try await_(arena, id, timeoutOf(params), method);
+    const outcome = agent_input.parseOutcome(arena, outcome_json) catch |err| return switch (err) {
+        error.OutOfMemory => error.OutOfMemory,
+        else => fail(arena, "{s}: the engine's answer wasn't understood: {s}", .{ method, outcome_json }),
+    };
+    return agent_input.reply(arena, method, key_spec, plan, outcome);
+}
+
+/// `eval` in a native page: the app's CSP refuses the page's own eval of
+/// strings, so the expression is part of the script the engine runs for the
+/// agent (which the CSP doesn't cover, as it doesn't the runtime itself).
+/// An expression, which may `await`; a trailing `;` is fine.
+fn nativeEval(arena: std.mem.Allocator, params: std.json.Value) ![]const u8 {
+    const label = try windowParam(arena, params);
+    const expression = std.mem.trimEnd(u8, std.mem.trim(u8, stringParam(params, "expression") orelse return fail(arena, "eval needs an expression", .{}), " \t\r\n"), ";");
+    if (expression.len == 0) return fail(arena, "eval needs an expression", .{});
+    const id = reserve() orelse return fail(arena, "too many calls in flight", .{});
+    errdefer release(id);
+    var script: std.Io.Writer.Allocating = .init(arena);
+    const w = &script.writer;
+    try w.writeAll(runtime_js);
+    // On lines of their own: the expression may end in a // comment.
+    try w.print("\n;window.__oriel_agent.runExpression({d}, async () => (\n", .{id});
+    try w.writeAll(expression);
+    try w.writeAll("\n));\ntrue;\n");
+    const z = try script.toOwnedSliceSentinel(0);
+    if (native.supported) {
+        try native.evalChecked(id, label, z);
+    } else {
+        platform.evalJsByLabel(label, z);
+    }
+    return await_(arena, id, timeoutOf(params), "eval");
 }
 
 // ---------------------------------------------------------------------------
 // Screenshots
 // ---------------------------------------------------------------------------
 
-const shot = if (target.is_desktop_linux and !build_opts.native_ui) @import("../platform/linux/agent_shot.zig") else struct {
+const shot = if (target.is_desktop_linux) @import("../platform/linux/agent_shot.zig") else struct {
     pub const supported = false;
 };
 
 fn screenshot(arena: std.mem.Allocator, params: std.json.Value) ![]const u8 {
     const label = try windowParam(arena, params);
-    if (!shot.supported) return fail(arena, "screenshot isn't supported on {s}{s} yet", .{ target.name, if (build_opts.native_ui) " with -Dnative_ui" else "" });
+    if (!shot.supported) return fail(arena, "screenshot isn't supported on {s}{s} yet", .{ target.name, if (build_opts.native_ui) " with the native renderer" else "" });
     const path = if (stringParam(params, "path")) |p|
         try arena.dupeZ(u8, p)
     else
@@ -539,6 +640,10 @@ fn appLogs(arena: std.mem.Allocator, params: std.json.Value) ![]const u8 {
         try entries.append(arena, .{ .seq = seq, .text = try arena.dupe(u8, line) });
     }
     return std.json.Stringify.valueAlloc(arena, .{ .entries = entries.items, .last = log_seq }, .{});
+}
+
+test {
+    _ = agent_input;
 }
 
 test "the runtime script is one expression statement" {

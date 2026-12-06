@@ -394,6 +394,52 @@ Sync commands run on the main thread, which is where `open`, `onFrame` and
 (`oriel.canvas.available` is false); an app that supports both draws with
 the page's 2d context there.
 
+## [Script a page, headless]($heading.id('example-scripted-page'))
+
+`ORIEL_NUI_EXPORT_SCRIPT=<file>` runs a JavaScript file in the page once it
+has booted (its scripts have run, `DOMContentLoaded` and `load` have fired),
+as the body of an `async` function, so it can `await`. It sees the page's
+globals, the DOM and `window.oriel`. That makes a scripted check of the real
+page, in the real engine, with nothing to attach:
+
+```js
+// check.js
+const $ = (s) => document.querySelector(s);
+$("#title").value = "Groceries";
+$("#save").click();
+await new Promise((r) => setTimeout(r, 100));
+console.log("RESULT", $("#status").textContent, $("#list").children.length);
+await window.oriel.window.current().close();   // the app ends with its last window
+```
+
+```sh
+zig build -Dnative_ui
+GDK_BACKEND=x11 GSK_RENDERER=cairo ORIEL_NUI_EXPORT_SCRIPT=check.js \
+  xvfb-run -a ./zig-out/bin/my-app 2>&1 | grep RESULT
+# [info] (native_ui): page: RESULT Saved 1
+```
+
+- `console.*` goes to the log with the prefix `page: `. The script's own errors are logged as `export script:
+  <error>` with the stack, and a file that can't be read as `can't read the
+  export script <path>`; the page runs either way.
+- It runs once per page: for every window, and again when a page reloads
+  itself (`location.reload()`).
+- `click()` and the other DOM calls run on the page's DOM, not through the
+  engine's input: for the pointer and keyboard path, and for typing into
+  the fields, use [agent control]($link.page('docs/agent').ref('native')) on a development build.
+- Linux only: other platforms ignore the variable. It is read in every
+  native build, development or production (agent control is development
+  only), so it needs no `-D` option, and it is not for shipping: whoever sets
+  the environment variable of an app runs code in its page.
+- With `ORIEL_NUI_EXPORT=<dir>` the script can also call
+  `await __orielExport("name")`, which writes the page as it is now to
+  `<dir>/name.oriel` (with `.props.json` and `views.zig`), and
+  `__orielExportDone()`, which quits the app with status 0. Without that
+  variable `__orielExport` fails with `ExportFolderNotSet`, and
+  `__orielExportDone()` doesn't quit: close the window as above.
+  [Porting a page](https://github.com/highercomve/Oriel/blob/main/docs/design/zig-ui-experiment.md#porting-a-page)
+  has the export options.
+
 ## [Debug a page on Android]($heading.id('example-android-debug'))
 
 Android apps get no environment variables, so Oriel reads them from a
@@ -516,7 +562,8 @@ Debugging aids; on Android set them with `debug.oriel.env`
 | `ORIEL_NUI_SNAPSHOT=<dir>` | macOS | Each window as drawn, fields included, to `<dir>/<label>.png` after each layout. |
 | `ORIEL_NUI_FIELDS=1` | Linux | Each native field's frame, clip and visibility. |
 | `ORIEL_NUI_FULL_REDRAW=1` | Linux | Paint the whole window every frame instead of only what changed (to compare with). |
-| `ORIEL_NUI_EXPORT=<dir>`, `ORIEL_NUI_EXPORT_SCRIPT=<file>` | Linux | Run the script in the page and write the views it exports (`__orielExport`) as `.oriel` views, for the Oriel renderer ([Porting a page](https://github.com/highercomve/Oriel/blob/main/docs/design/zig-ui-experiment.md#porting-a-page)). |
+| `ORIEL_NUI_EXPORT_SCRIPT=<file>` | Linux | Run this JavaScript file in each page once it has booted, in an async function with the page's globals: a scripted test, or the script that exports views ([Script a page]($link.ref('example-scripted-page'))). Any build, not only development ones. |
+| `ORIEL_NUI_EXPORT=<dir>` | Linux | Where `__orielExport` writes the page as `.oriel` views, props and `views.zig`, for the Oriel renderer ([Porting a page](https://github.com/highercomve/Oriel/blob/main/docs/design/zig-ui-experiment.md#porting-a-page)); `__orielExportDone()` quits the app only when it is set. |
 | `ORIEL_NUI_PAGE=<file>` | Linux | Read this file for `index.html` (`tools/flatten_diff`). |
 | `ORIEL_NUI_JSON=1` | Android | Send props and leaf styles as JSON instead of the compact records. |
 | `ORIEL_NUI_SCALE=1.25` | Windows | Force a display scale (WebView2's `--force-device-scale-factor`). |
@@ -628,6 +675,7 @@ an app is built:
 - [Architecture]($link.page('docs/architecture')): what the renderer shares with the others, layer by layer.
 - [Native UI reference]($link.page('docs/native-ui-reference')): every element, CSS property, event and API the renderer supports.
 - [Oriel UI reference]($link.page('docs/oriel-ui-reference')): reference for the pure-Zig Oriel renderer and compiled .oriel templates.
+- [Agent control]($link.page('docs/agent')): drive a development build of a native app: outline, click, type, screenshot, logs.
 - [Drag and drop]($link.page('docs/drag-and-drop')): files and text dropped into the page.
 - [Commands]($link.page('docs/commands')): how the page calls Zig, the same in both renderers.
 - [Security]($link.page('docs/security')): the CSP and capabilities the renderer applies.

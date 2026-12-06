@@ -111,6 +111,18 @@
     return s.length > MAX_TEXT ? s.slice(0, MAX_TEXT) + "…" : s;
   }
 
+  // The <label>s of a form control: `el.labels`, which the native renderer's
+  // DOM doesn't have, so its two ways here (a wrapping label, `for=`).
+  function labelsOf(el) {
+    if (el.labels) return [...el.labels];
+    if (!["INPUT", "SELECT", "TEXTAREA", "BUTTON", "METER", "PROGRESS", "OUTPUT"].includes(el.tagName)) return [];
+    const out = [];
+    const wrap = el.closest("label");
+    if (wrap) out.push(wrap);
+    if (el.id) for (const l of document.querySelectorAll("label[for]")) if (l.getAttribute("for") === el.id && !out.includes(l)) out.push(l);
+    return out;
+  }
+
   function nameOf(el, role) {
     const aria = el.getAttribute("aria-label");
     if (aria) return clip(aria);
@@ -120,7 +132,8 @@
       if (t.trim()) return clip(t);
     }
     if (el.tagName === "IMG") return clip(el.getAttribute("alt") || el.getAttribute("title") || "");
-    if (el.labels && el.labels.length) return clip([...el.labels].map((l) => l.innerText).join(" "));
+    const labels = labelsOf(el);
+    if (labels.length) return clip(labels.map((l) => l.innerText).join(" "));
     if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") {
       const t = (el.getAttribute("type") || "").toLowerCase();
       if (["button", "submit", "reset"].includes(t)) return clip(el.value);
@@ -174,9 +187,9 @@
   // An indented outline of what a user sees: roles, names, states, values,
   // and a ref (`e12`) for every element an action can target.
   function snapshot(params) {
-    refs = new Map();
     const root = params.selector ? document.querySelector(params.selector) : document.body;
     if (!root) throw new Error(`no element matches ${params.selector}`);
+    refs = new Map();
     const interactiveOnly = !!params.interactive;
     const lines = [];
     let size = 0;
@@ -338,7 +351,7 @@
     const value = String(params.value ?? "");
     el.focus?.({ preventScroll: true });
     if (el.tagName === "SELECT") {
-      const opt = [...el.options].find((o) => o.value === value || o.text.trim() === value);
+      const opt = [...el.options].find((o) => o.value === value || (o.text ?? o.textContent ?? "").trim() === value);
       if (!opt) throw new Error(`${describe(el)} has no option ${JSON.stringify(value)}`);
       setNativeValue(el, opt.value);
     } else if (el.tagName === "INPUT" && ["checkbox", "radio"].includes(el.type)) {
@@ -475,7 +488,9 @@
   function toJson(v) {
     if (v === undefined) return null;
     if (v instanceof Element) return describe(v);
-    if (v instanceof NodeList || v instanceof HTMLCollection) return [...v].map(describe);
+    // (The native renderer has neither class: its lists are arrays.)
+    if ((typeof NodeList === "function" && v instanceof NodeList) || (typeof HTMLCollection === "function" && v instanceof HTMLCollection)) return [...v].map(describe);
+    if (Array.isArray(v) && v.length && v.every((x) => x instanceof Element)) return v.map(describe);
     try {
       return JSON.parse(JSON.stringify(v));
     } catch (_) {
@@ -500,26 +515,90 @@
     };
   }
 
-  const methods = { snapshot, click, hover, fill, type, press, scroll, text, wait_for: waitFor, logs: getLogs, eval: evaluate, invoke, reload, info };
+  // ---- The native renderer (-Dnative_ui) -----------------------------------
+  //
+  // There, input doesn't go through synthetic DOM events: agent.zig hands the
+  // engine a pointer press and release, a key or typed text, as the window's
+  // own handlers do (src/native_ui/gtk.zig `agentInput`). A field is the
+  // platform's widget over the page, which only the engine knows how to click
+  // and type into. The page's part is to say which element and where, in the
+  // plan below (src/core/agent_input.zig `Plan`), and to change nothing else.
+
+  // An element's own node in the engine's tree (render.js NATIVE_ID_BASE plus
+  // its index in the native DOM's store).
+  const NATIVE_ID_BASE = 2 ** 30;
+
+  function nativePlan(el) {
+    const index = globalThis.__nuiDom?.index?.(el);
+    const r = el.getBoundingClientRect();
+    if (typeof index !== "number" || !(r.width > 0 && r.height > 0)) throw new Error(`${describe(el)} has no box in the window`);
+    return { id: NATIVE_ID_BASE + index, x: r.left + r.width / 2, y: r.top + r.height / 2, target: describe(el) };
+  }
+
+  // click and hover: the element, scrolled into view.
+  function nativePoint(params, action) {
+    const el = resolve(params.target);
+    if (action === "click" && el.disabled) throw new Error(`${describe(el)} is disabled`);
+    el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+    return nativePlan(el);
+  }
+
+  // type and press: the target, focused; else what has the focus (a press
+  // may go to the page itself, nothing focused).
+  function nativeKeys(params, focusNeeded) {
+    let el;
+    if (params.target) {
+      el = resolve(params.target);
+      el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+      el.focus?.({ preventScroll: true });
+    } else {
+      el = document.activeElement;
+      if (!el || el === document.body) {
+        if (focusNeeded) throw new Error("nothing is focused: pass a target");
+        return { id: 0, x: 0, y: 0, target: "page" };
+      }
+    }
+    return nativePlan(el);
+  }
+
+  const methods = {
+    snapshot, click, hover, fill, type, press, scroll, text, wait_for: waitFor, logs: getLogs, eval: evaluate, invoke, reload, info,
+    native_click: (p) => nativePoint(p, "click"),
+    native_hover: (p) => nativePoint(p, "hover"),
+    native_type: (p) => nativeKeys(p, true),
+    native_press: (p) => nativeKeys(p, false),
+  };
+
+  // Answer `id` with what `f` returns (or throws), as `run` does.
+  async function answer(id, f) {
+    let ok = true;
+    let value;
+    try {
+      value = toJson(await f());
+    } catch (e) {
+      ok = false;
+      value = e instanceof Error ? e.message : String(e);
+    }
+    try {
+      await window.oriel.invoke("oriel:agent:reply", { id, ok, value: value ?? null });
+    } catch (e) {
+      // The reply didn't fit (or the bridge is gone): say why instead.
+      await window.oriel.invoke("oriel:agent:reply", { id, ok: false, value: `reply failed: ${e && e.message}` }).catch(() => {});
+    }
+  }
 
   window.__oriel_agent = {
-    async run(id, method, params) {
-      let ok = true;
-      let value;
-      try {
+    run(id, method, params) {
+      return answer(id, () => {
         const f = methods[method];
         if (!f) throw new Error(`unknown method ${method}`);
-        value = toJson(await f(params || {}));
-      } catch (e) {
-        ok = false;
-        value = e instanceof Error ? e.message : String(e);
-      }
-      try {
-        await window.oriel.invoke("oriel:agent:reply", { id, ok, value: value ?? null });
-      } catch (e) {
-        // The reply didn't fit (or the bridge is gone): say why instead.
-        await window.oriel.invoke("oriel:agent:reply", { id, ok: false, value: `reply failed: ${e && e.message}` }).catch(() => {});
-      }
+        return f(params || {});
+      });
+    },
+    // `f` is the expression of `eval` (agent.zig runs it here itself where
+    // the page's CSP refuses eval of strings: the native renderer's).
+    runExpression(id, f) {
+      return answer(id, f);
     },
   };
 })();

@@ -1967,25 +1967,29 @@ pub fn addApp(b: *std.Build, oriel_dep: *std.Build.Dependency, options: AppOptio
         }
     }
 
-    // Dev executable: no embedded assets, loads the dev server.
-    const dev_exe: ?*std.Build.Step.Compile = if (fe.dev) |dev| blk: {
-        const cfg = b.addOptions();
-        cfg.addOption(bool, "is_dev", true);
-        cfg.addOption([]const u8, "dev_url", dev.url);
-        cfg.addOption([]const []const u8, "dev_command", dev.command);
-        cfg.addOption([]const u8, "frontend_dir", fe_dir);
-        cfg.addOption(?[]const u8, "update_public_key", options.update_public_key);
-        cfg.addOption([]const []const u8, "url_schemes", url_schemes);
-        addPermissionOptions(cfg, permissions);
-        const d = addExe(b, oriel, target, dev_optimize, b.fmt("{s}-dev", .{options.name}), options.root_source_file, appConfigModule(b, oriel, cfg, null, app_icon, options), options.include_paths);
-        for (options.imports) |imp| d.root_module.addImport(imp.name, imp.module);
-        // Most of a Debug rebuild is LLVM writing debug info: without it an
-        // edit rebuilds in well under the time, but crashes print no
-        // symbolized stack traces.
-        if (!(b.option(bool, "dev_debug_info", "Debug info in the `oriel dev` build (false: faster rebuilds, no symbolized stack traces; default true)") orelse true))
-            d.root_module.strip = true;
-        break :blk d;
-    } else null;
+    // Dev executable. With the web view it embeds no assets and loads the dev
+    // server. The native renderer loads only embedded assets, never a server,
+    // so its dev build embeds the frontend as the production one does, starts
+    // no server, and exists whether or not `frontend.dev` is set: it is the
+    // build that carries the dev agent (docs/agent.md).
+    const native_dev = dependencyFlag(oriel_dep, "native_ui");
+    const dev_settings: ?Frontend.Dev = if (native_dev)
+        Frontend.Dev{ .url = if (fe.dev) |d| d.url else (Frontend.Dev{}).url, .command = &.{} }
+    else
+        fe.dev;
+    // Most of a Debug rebuild is LLVM writing debug info: without it an
+    // edit rebuilds in well under the time, but crashes print no
+    // symbolized stack traces.
+    const dev_debug_info = if (dev_settings != null)
+        b.option(bool, "dev_debug_info", "Debug info in the `oriel dev` build (false: faster rebuilds, no symbolized stack traces; default true)") orelse true
+    else
+        true;
+    // What `frontend.types_from = .dev_exe` runs: the web view's dev build
+    // (no assets), or for a native app, one made just for the types.
+    const types_exe: ?*std.Build.Step.Compile = if (fe.dev != null and (!native_dev or (fe.types_path != null and fe.types_from == .dev_exe)))
+        addDevExe(b, oriel_dep, options, target, dev_optimize, dev_settings.?, dev_debug_info, fe_dir, url_schemes, permissions, app_icon, null, if (native_dev) "types" else "dev")
+    else
+        null;
 
     // Generated TypeScript types, written by the dev build or a small
     // generator (`frontend.types_from`); no frontend needed.
@@ -1994,7 +1998,7 @@ pub fn addApp(b: *std.Build, oriel_dep: *std.Build.Dependency, options: AppOptio
         const can_run = target.result.os.tag == b.graph.host.result.os.tag and target.result.cpu.arch == b.graph.host.result.cpu.arch;
         if (can_run) {
             const gen_exe = switch (fe.types_from) {
-                .dev_exe => dev_exe orelse @panic("TypeScript generation needs a dev build (frontend.dev)"),
+                .dev_exe => types_exe orelse @panic("TypeScript generation needs a dev build (frontend.dev)"),
                 .root_decls => typesGenerator(b, oriel, target, options, fe_dir, url_schemes, permissions, app_icon),
             };
             const gen = b.addRunArtifact(gen_exe);
@@ -2036,6 +2040,11 @@ pub fn addApp(b: *std.Build, oriel_dep: *std.Build.Dependency, options: AppOptio
     const exe = addExe(b, oriel, target, prod_optimize, options.name, options.root_source_file, appConfigModule(b, oriel, prod_cfg, assets_dir.path(b, "assets.zig"), app_icon, options), options.include_paths);
     for (options.imports) |imp| exe.root_module.addImport(imp.name, imp.module);
     b.installArtifact(exe);
+
+    const dev_exe: ?*std.Build.Step.Compile = if (native_dev)
+        addDevExe(b, oriel_dep, options, target, dev_optimize, dev_settings.?, dev_debug_info, fe_dir, url_schemes, permissions, app_icon, assets_dir.path(b, "assets.zig"), "dev")
+    else
+        types_exe;
 
     // macOS: the Objective-C and Swift sources of `.macos.hooks` and of
     // extensions' `.macos.objc` (not in the type-check, which needs no SDK).
@@ -2119,7 +2128,8 @@ pub fn addApp(b: *std.Build, oriel_dep: *std.Build.Dependency, options: AppOptio
             runner.addArg(b.fmt("--watch-pid={d}", .{std.posix.getppid()}));
         }
 
-        if (fe.dev) |dev| {
+        // (A native app's dev build has no server to start.)
+        if (dev_settings) |dev| {
             if (dev.command.len > 0) {
                 runner.addArg("--dev-cmd");
                 for (dev.command) |c| runner.addArg(c);
@@ -3252,7 +3262,7 @@ fn appConfigModule(
     const files = b.addWriteFiles();
     _ = files.addCopyFile(icon, "icon.png");
     if (isolation) |iso| _ = files.addCopyFile(iso.hook, "isolation_hook.js");
-    const root = files.add("oriel_app.zig", b.fmt("{s}{f}{s}{s}", .{
+    const root = files.add("oriel_app.zig", b.fmt("{s}{f}{s}{s}{s}{s}", .{
         \\const oriel = @import("oriel");
         \\const cfg = @import("cfg");
         \\
@@ -3276,8 +3286,13 @@ fn appConfigModule(
         std.zig.fmtString(app_id),
         \\";
         \\
-        \\/// Embedded frontend files (empty in dev builds).
-        \\const assets: []const oriel.App.Asset = if (cfg.is_dev) &.{} else @import("assets").files;
+        \\/// Embedded frontend files (none in a web view dev build: it loads the dev server).
+        \\
+        ,
+        if (assets != null)
+            "const assets: []const oriel.App.Asset = @import(\"assets\").files;\n"
+        else
+            "const assets: []const oriel.App.Asset = &.{};\n",
         \\
         \\/// Dev-server settings (null in production builds).
         \\const dev: ?oriel.App.Dev = if (cfg.is_dev) .{
@@ -3355,6 +3370,39 @@ fn addExe(
         exe.subsystem = .Windows;
     }
     return exe;
+}
+
+/// The development executable (`<name>-dev`; `suffix` "types": the one that
+/// only generates TypeScript types): `dev` server settings, the dev agent,
+/// and `assets` embedded when given (the native renderer's, which has no
+/// dev server to load them from).
+fn addDevExe(
+    b: *std.Build,
+    oriel_dep: *std.Build.Dependency,
+    options: AppOptions,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+    dev: Frontend.Dev,
+    debug_info: bool,
+    fe_dir: []const u8,
+    url_schemes: []const []const u8,
+    permissions: Permissions,
+    app_icon: std.Build.LazyPath,
+    assets: ?std.Build.LazyPath,
+    suffix: []const u8,
+) *std.Build.Step.Compile {
+    const cfg = b.addOptions();
+    cfg.addOption(bool, "is_dev", true);
+    cfg.addOption([]const u8, "dev_url", dev.url);
+    cfg.addOption([]const []const u8, "dev_command", dev.command);
+    cfg.addOption([]const u8, "frontend_dir", fe_dir);
+    cfg.addOption(?[]const u8, "update_public_key", options.update_public_key);
+    cfg.addOption([]const []const u8, "url_schemes", url_schemes);
+    addPermissionOptions(cfg, permissions);
+    const d = addExe(b, oriel_dep.module("oriel"), target, optimize, b.fmt("{s}-{s}", .{ options.name, suffix }), options.root_source_file, appConfigModule(b, oriel_dep.module("oriel"), cfg, assets, app_icon, options), options.include_paths);
+    for (options.imports) |imp| d.root_module.addImport(imp.name, imp.module);
+    if (!debug_info) d.root_module.strip = true;
+    return d;
 }
 
 /// LLD for ELF and COFF (see the note on the test step); LLD has no Mach-O

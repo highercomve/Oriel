@@ -6,7 +6,9 @@
 //! WebKitGTK's `webkit_web_view_get_snapshot` of the whole document: only
 //! WebKit can draw what is scrolled out of view, and only the page. Neither
 //! needs the compositor or a screen capture permission, and both work on a
-//! hidden or covered window; GDK writes the texture as a PNG. Development
+//! hidden or covered window; GDK writes the texture as a PNG. A native
+//! renderer window (-Dnative_ui) is drawn the same way, its fields included
+//! (they are GTK widgets over the page), and has no full-page shot. Development
 //! builds only.
 
 const std = @import("std");
@@ -14,6 +16,7 @@ const heap = @import("../../core/heap.zig");
 const internal = @import("../../core/internal.zig");
 const platform = @import("../platform.zig");
 const agent = @import("../../core/agent.zig");
+const build_opts = @import("build_options");
 
 pub const supported = true;
 
@@ -102,6 +105,16 @@ fn start(p: ?*anyopaque) void {
         t.destroy();
         return;
     };
+    // The native renderer (-Dnative_ui) links no WebKit and draws the
+    // window and nothing else: the visible window is all there is to show.
+    if (comptime build_opts.native_ui) {
+        agent.complete(t.id, false, if (t.full)
+            "\"full_page needs a web view: the native renderer has only the window to show (leave it out)\""
+        else
+            "\"the window isn't drawn yet (not shown, or no renderer): try again in a moment\"");
+        t.destroy();
+        return;
+    }
     const v = view orelse {
         agent.complete(t.id, false, "\"the window has no web view\"");
         t.destroy();

@@ -144,8 +144,9 @@ remove it before shipping).
 Development builds answer on a control socket: `oriel agent snapshot`,
 `click`, `fill`, `screenshot` and `logs` from a terminal, and
 `oriel agent mcp` for coding agents, with no mouse, keyboard or desktop
-screenshots. Production builds don't contain it, and packaging refuses a
-binary that does. See [Agent control]($link.page('docs/agent')).
+screenshots, in the web view and with `-Dnative_ui`. Production builds don't
+contain it, and packaging refuses a binary that does. See
+[Agent control]($link.page('docs/agent')).
 
 ## [Type-check while editing]($heading.id('example-check'))
 
@@ -197,6 +198,15 @@ view this way.
 
 Data directories (logs, the store) use the app id without `.Dev`, so the
 two builds share them.
+
+With `-Dnative_ui` the development build is different in two more ways. The
+native renderer loads only embedded assets, never a server, so `<name>-dev`
+embeds the frontend as the production build does and starts no dev server
+(`oriel_app.build.dev` is set, `assets` isn't empty), and a page change needs
+the frontend built again: there is no hot module replacement. And an app
+whose `build.zig` has `.dev = null` gets a development build anyway
+(`zig build -Dnative_ui build-dev`, `oriel dev -Dnative_ui`): it is the build
+that carries [agent control]($link.page('docs/agent').ref('native')).
 
 ## [`Frontend.dev` (build.zig)]($heading.id('frontend-dev'))
 
@@ -262,7 +272,7 @@ Where the file is, levels, and the page's console:
 
 | Symptom | Cause and fix |
 |---|---|
-| `error: this app has no frontend dev server` | `Frontend.dev` is null (the vanilla template): use `oriel run`. |
+| `error: this app has no frontend dev server` | `Frontend.dev` is null (the vanilla template): use `oriel run`, or `oriel dev -Dnative_ui`, which has a development build without one. |
 | The window stays blank, then shows a load error | The dev server didn't come up within 30 s, or on another port: check its output above, and that `Frontend.dev.url` matches (`--strictPort`). |
 | `Port 5173 is in use` | Another dev server (an old run) holds it; stop it. |
 | `error: this project requires Node.js and npm (run: oriel setup node)` | No Node.js on PATH or in `~/.oriel/node`. |

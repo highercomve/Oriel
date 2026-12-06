@@ -835,6 +835,13 @@ pub const Engine = struct {
         _ = e.call(script);
     }
 
+    /// `evalScript`, telling whether it ran: false when it didn't compile or
+    /// threw (the error is in the log), or ended falsy. The dev agent ends
+    /// the scripts it sends with `true` (src/core/agent.zig, `eval`).
+    pub fn evalChecked(e: *Engine, script: [:0]const u8) bool {
+        return e.call(script);
+    }
+
     /// A native event on a node. True when the page prevented the default.
     /// An assistive technology came (or went): the page sends its
     /// accessibility tree (Tree.ax, the "a" ops) whole, from inside this

@@ -97,11 +97,14 @@ pub fn exec(ctx: Context, step: ?[]const u8, args: []const []const u8) !u8 {
 
     // Apps without a frontend dev server (the vanilla template) have no
     // `dev` step: say what to use instead of zig's "no step named 'dev'".
+    // Listed with the user's -D options: with -Dnative_ui every app has one.
     if (step != null and std.mem.eql(u8, step.?, "dev")) {
-        if (ctx.capture(&.{ zig, "build", "-l" }, 300_000)) |l| {
+        const list_argv = try listArgv(ctx.gpa, zig, args);
+        defer ctx.gpa.free(list_argv);
+        if (ctx.capture(list_argv, 300_000)) |l| {
             defer l.deinit(ctx.gpa);
             if (l.code == 0 and !hasStep(l.text(), "dev")) {
-                try ctx.err.print("error: this app has no frontend dev server (frontend.dev is null, e.g. the vanilla template), so there is no `dev` step.\nUse `oriel run` to build and run it, and rerun after editing.\n", .{});
+                try ctx.err.print("error: this app has no frontend dev server (frontend.dev is null, e.g. the vanilla template), so there is no `dev` step.\nUse `oriel run` to build and run it, and rerun after editing (`oriel dev -Dnative_ui` works without one).\n", .{});
                 return 1;
             }
         }
@@ -669,6 +672,41 @@ test "injectLoaderArg" {
 }
 
 /// Whether `zig build -l` output lists a step named `name`.
+/// `zig build -l` with the `-D` options among `args` (those before a `--`,
+/// which starts the app's own arguments): the steps an app has can depend on
+/// them. Strings are borrowed; free the slice.
+fn listArgv(gpa: std.mem.Allocator, zig: []const u8, args: []const []const u8) ![]const []const u8 {
+    var argv: std.ArrayList([]const u8) = .empty;
+    errdefer argv.deinit(gpa);
+    try argv.appendSlice(gpa, &.{ zig, "build", "-l" });
+    for (args) |a| {
+        if (std.mem.eql(u8, a, "--")) break;
+        if (std.mem.startsWith(u8, a, "-D")) try argv.append(gpa, a);
+    }
+    return argv.toOwnedSlice(gpa);
+}
+
+test listArgv {
+    const gpa = std.testing.allocator;
+    const plain = try listArgv(gpa, "zig", &.{});
+    defer gpa.free(plain);
+    try std.testing.expectEqualDeep(&[_][]const u8{ "zig", "build", "-l" }, plain);
+
+    const with_options = try listArgv(gpa, "/opt/zig", &.{ "-Dnative_ui", "--summary", "all", "-Doptimize=Debug", "--", "-Dnot-for-zig", "--profile", "work" });
+    defer gpa.free(with_options);
+    try std.testing.expectEqualDeep(&[_][]const u8{ "/opt/zig", "build", "-l", "-Dnative_ui", "-Doptimize=Debug" }, with_options);
+
+}
+
+fn listArgvAllocates(gpa: std.mem.Allocator) !void {
+    const argv = try listArgv(gpa, "zig", &.{ "-Dnative_ui", "-Doptimize=Debug", "--", "-Dx" });
+    gpa.free(argv);
+}
+
+test "listArgv fails cleanly when memory runs out" {
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, listArgvAllocates, .{});
+}
+
 fn hasStep(list: []const u8, name: []const u8) bool {
     var lines = std.mem.splitScalar(u8, list, '\n');
     while (lines.next()) |line| {

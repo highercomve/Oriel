@@ -5561,3 +5561,290 @@ test "dropped text: UTF-16 with a BOM, a UTF-8 BOM, NULs, invalid bytes" {
     try appendJsonString(gpa, &out, "a\"b\n\xff");
     try std.testing.expectEqualStrings("\"a\\\"b\\n\u{FFFD}\"", out.items);
 }
+
+// ---------------------------------------------------------------------------
+// The dev agent's hands (src/core/agent.zig, docs/agent.md): `oriel agent
+// click | hover | type | press` in a native window. Development builds
+// only: nothing here is reached from anywhere but the agent, so a
+// production binary doesn't contain it (check-no-agent looks for the
+// agent's marker, which every binary with this code has).
+//
+// Each is what the window's own handlers do for a real mouse and keyboard
+// (onPressed, onReleased, onMotion, keyDown...), sent at the node the page
+// named: the engine's pointer, key and click events, so focus, :hover and
+// the default actions behave as for a user. A field is a GTK widget over the
+// page that takes the clicks and the keys itself: its widget gets the focus
+// and the text, and its own signals tell the page ("input", "click").
+
+const agent_input = @import("../core/agent_input.zig");
+
+extern fn gtk_editable_get_position(e: *Widget) c_int;
+extern fn gtk_editable_set_position(e: *Widget, pos: c_int) void;
+extern fn gtk_editable_insert_text(e: *Widget, text: [*]const u8, len: c_int, pos: *c_int) void;
+extern fn gtk_editable_delete_text(e: *Widget, start: c_int, end: c_int) void;
+extern fn gtk_editable_get_selection_bounds(e: *Widget, start: *c_int, end: *c_int) c_int;
+extern fn gtk_editable_select_region(e: *Widget, start: c_int, end: c_int) void;
+extern fn gtk_text_buffer_insert_at_cursor(b: *anyopaque, text: [*]const u8, len: c_int) void;
+extern fn gtk_text_buffer_delete_selection(b: *anyopaque, interactive: c_int, default_editable: c_int) c_int;
+extern fn gtk_text_buffer_get_insert(b: *anyopaque) *anyopaque;
+extern fn gtk_text_buffer_get_iter_at_mark(b: *anyopaque, iter: *[80]u8, mark: *anyopaque) void;
+extern fn gtk_text_buffer_backspace(b: *anyopaque, iter: *[80]u8, interactive: c_int, default_editable: c_int) c_int;
+extern fn gtk_text_buffer_delete(b: *anyopaque, start: *[80]u8, end: *[80]u8) void;
+extern fn gtk_text_buffer_select_range(b: *anyopaque, ins: *[80]u8, bound: *[80]u8) void;
+extern fn gtk_text_iter_forward_char(iter: *[80]u8) c_int;
+
+/// What `click`, `hover`, `type` and `press` do in `engine`'s window (UI
+/// thread). Memory for the answer is `arena`'s.
+pub fn agentInput(arena: std.mem.Allocator, engine: *anyopaque, input: agent_input.Input) (agent_input.Failure || error{OutOfMemory})!agent_input.Outcome {
+    const s = surfaceForEngine(engine) orelse return error.NoWindow;
+    if (!s.engine.booted) return error.NoPage;
+    return switch (input) {
+        .click => |c| agentClick(arena, s, c.x, c.y, c.count, c.target),
+        .hover => |h| agentHover(s, h.x, h.y),
+        .text => |t| agentText(arena, s, t.id, t.text),
+        .key => |k| try agentKey(s, k.id, k.name, k.mods),
+    };
+}
+
+fn surfaceForEngine(engine: *anyopaque) ?*Surface {
+    var it = surfaces.valueIterator();
+    while (it.next()) |sp| if (@as(*anyopaque, @ptrCast(sp.*.engine)) == engine) return sp.*;
+    return null;
+}
+
+/// The pointer moves to a point: pointermove, then :hover and the cursor
+/// for what is there.
+fn agentMoveTo(s: *Surface, x: f32, y: f32) agent_input.Failure!void {
+    if (!std.math.isFinite(x) or !std.math.isFinite(y)) return error.BadPoint;
+    s.pointer = .{ x, y };
+    if (s.move != null) flushMove(s);
+    _ = sendPointer(s, "move", s.pointer, s.buttons, 0);
+    hoverAt(s);
+}
+
+fn agentHover(s: *Surface, x: f32, y: f32) agent_input.Failure!agent_input.Outcome {
+    try agentMoveTo(s, x, y);
+    return .{};
+}
+
+/// A short description of what a click really hit, for `covered`.
+fn describeNode(arena: std.mem.Allocator, n: *const Node) ![]const u8 {
+    const text = if (n.props.runs) |runs| (if (runs.len > 0) runs[0].t else "") else "";
+    var len = @min(text.len, 40);
+    while (len < text.len and len > 0 and text[len] & 0xC0 == 0x80) len -= 1; // a character's boundary
+    if (len == 0) return arena.dupe(u8, @tagName(n.kind));
+    return std.fmt.allocPrint(arena, "{s} \"{s}{s}\"", .{ @tagName(n.kind), text[0..len], if (len < text.len) "…" else "" });
+}
+
+/// `hit` is the page's own target or something inside it? Else what covers
+/// it. Unknown (null) when the target has no node of its own (the flattener
+/// merged it into its parent's).
+fn coveredBy(arena: std.mem.Allocator, s: *Surface, target: i64, hit: *Node) !?[]const u8 {
+    const want = s.engine.tree.get(target) orelse return null;
+    var at: ?*Node = hit;
+    var depth: usize = 0;
+    while (at) |n| : (at = n.parent) {
+        if (n == want) return null;
+        depth += 1;
+        if (depth > tree_mod.max_walk_depth) break;
+    }
+    return try describeNode(arena, hit);
+}
+
+fn agentClick(arena: std.mem.Allocator, s: *Surface, x: f32, y: f32, count: u8, target: i64) (agent_input.Failure || error{OutOfMemory})!agent_input.Outcome {
+    try agentMoveTo(s, x, y);
+    const token = s.token;
+    const at = targetAt(s, x, y);
+    // A field's widget is over the page and takes the click.
+    if (at.node) |n| if (s.fields.get(n.id)) |w| return agentFieldClick(s, n, w);
+    var out: agent_input.Outcome = .{};
+    if (at.node) |n| out.covered = try coveredBy(arena, s, target, n);
+    var i: u8 = 0;
+    while (i < @max(count, 1)) : (i += 1) {
+        // As onPressed and onReleased do for the primary button.
+        _ = gtk_widget_grab_focus(s.area);
+        if (at.node != null) _ = s.engine.event(at.id, "press", "null");
+        if (surfaces.get(token) == null) return out;
+        s.buttons |= 1;
+        _ = sendPointer(s, "down", .{ x, y }, s.buttons, 0);
+        if (surfaces.get(token) == null) return out;
+        s.buttons &= ~@as(u32, 1);
+        _ = sendPointer(s, "up", .{ x, y }, s.buttons, 0);
+        if (surfaces.get(token) == null) return out;
+        _ = s.engine.event(0, "release", "null");
+        if (surfaces.get(token) == null) return out;
+        const up = targetAt(s, x, y);
+        const n = up.node orelse continue;
+        if (!up.link and disabledUp(n)) continue;
+        _ = s.engine.event(up.id, "click", "0");
+        if (surfaces.get(token) == null) return out;
+    }
+    return out;
+}
+
+/// A click on a native field: the widget takes the focus (and a button or
+/// a check tells the page it was clicked, as its own signal does).
+fn agentFieldClick(s: *Surface, n: *Node, w: *Widget) agent_input.Failure!agent_input.Outcome {
+    if (n.props.dis) return error.Disabled;
+    switch (n.kind) {
+        .check, .button => {
+            _ = gtk_widget_grab_focus(w);
+            _ = s.engine.event(n.id, "click", "0");
+        },
+        .input => {
+            if (n.props.range != null or isDateField(n)) return error.NeedsFill;
+            _ = gtk_entry_grab_focus_without_selecting(w);
+        },
+        .textarea => _ = gtk_widget_grab_focus(w),
+        else => return error.NeedsFill, // a select's popup
+    }
+    return .{};
+}
+
+/// The text field of node `id` (its widget), or null: the target isn't one,
+/// and typing only reaches the page's key handlers.
+fn agentEditable(s: *Surface, id: i64) ?struct { n: *Node, w: *Widget } {
+    const n = s.engine.tree.get(id) orelse return null;
+    if (n.kind != .input and n.kind != .textarea) return null;
+    const w = s.fields.get(n.id) orelse return null;
+    return .{ .n = n, .w = w };
+}
+
+/// A key's keydown for the page: true when it prevented the key.
+fn agentKeyDown(s: *Surface, name: []const u8, mods: u8) error{OutOfMemory}!bool {
+    const json = try agent_input.keyJson(s.gpa, name, mods, true);
+    defer s.gpa.free(json);
+    return s.engine.event(0, "key", json);
+}
+
+fn agentKeyUp(s: *Surface, name: []const u8, mods: u8) error{OutOfMemory}!void {
+    const json = try agent_input.keyJson(s.gpa, name, mods, false);
+    defer s.gpa.free(json);
+    _ = s.engine.event(0, "keyup", json);
+}
+
+fn agentText(arena: std.mem.Allocator, s: *Surface, id: i64, text: []const u8) (agent_input.Failure || error{OutOfMemory})!agent_input.Outcome {
+    if (!std.unicode.utf8ValidateSlice(text)) return error.BadText;
+    const token = s.token;
+    const field = agentEditable(s, id);
+    if (field) |f| {
+        if (f.n.props.ro) return error.ReadOnly;
+        if (f.n.props.dis) return error.Disabled;
+        if (isDateField(f.n) or f.n.props.range != null) return error.NeedsFill;
+    }
+    var it = std.unicode.Utf8View.initUnchecked(text).iterator();
+    while (it.nextCodepointSlice()) |ch| {
+        // The page's keydown first; a key it prevents doesn't reach the field.
+        const prevented = try agentKeyDown(s, ch, 0);
+        if (surfaces.get(token) == null) return .{};
+        if (!prevented) if (agentEditable(s, id)) |f| agentInsert(f.n, f.w, ch);
+        try agentKeyUp(s, ch, 0);
+        if (surfaces.get(token) == null) return .{};
+    }
+    return .{ .value = if (agentEditable(s, id)) |f| try agentFieldText(arena, f.n, f.w) else null };
+}
+
+fn agentFieldText(arena: std.mem.Allocator, n: *const Node, w: *Widget) ![]const u8 {
+    if (n.kind == .textarea) {
+        const buffer = gtk_text_view_get_buffer(w);
+        var start: [80]u8 = undefined;
+        var end: [80]u8 = undefined;
+        gtk_text_buffer_get_start_iter(buffer, &start);
+        gtk_text_buffer_get_end_iter(buffer, &end);
+        const text = gtk_text_buffer_get_text(buffer, &start, &end, 0);
+        defer g_free(text);
+        return arena.dupe(u8, std.mem.span(text));
+    }
+    return arena.dupe(u8, std.mem.span(gtk_editable_get_text(w)));
+}
+
+/// `text` at the caret, replacing the selection: GTK's own editing, so its
+/// "changed" tells the page.
+fn agentInsert(n: *const Node, w: *Widget, text: []const u8) void {
+    if (n.kind == .textarea) {
+        const buffer = gtk_text_view_get_buffer(w);
+        _ = gtk_text_buffer_delete_selection(buffer, 0, 1);
+        gtk_text_buffer_insert_at_cursor(buffer, text.ptr, @intCast(text.len));
+        return;
+    }
+    var start: c_int = 0;
+    var end: c_int = 0;
+    if (gtk_editable_get_selection_bounds(w, &start, &end) != 0) {
+        gtk_editable_delete_text(w, start, end);
+        gtk_editable_set_position(w, start);
+    }
+    var pos = gtk_editable_get_position(w);
+    gtk_editable_insert_text(w, text.ptr, @intCast(text.len), &pos);
+    gtk_editable_set_position(w, pos);
+}
+
+fn agentKey(s: *Surface, id: i64, name: []const u8, mods: u8) error{OutOfMemory}!agent_input.Outcome {
+    const token = s.token;
+    const key: agent_input.Key = .{ .name = name, .mods = mods };
+    const prevented = try agentKeyDown(s, name, mods);
+    if (surfaces.get(token) == null) return .{ .prevented = prevented };
+    // What the focused field's widget does with the key when the page
+    // let it through.
+    if (!prevented) if (agentEditable(s, id)) |f| {
+        if (!f.n.props.ro and !f.n.props.dis) agentFieldKey(f.n, f.w, key);
+    };
+    try agentKeyUp(s, name, mods);
+    return .{ .prevented = prevented };
+}
+
+/// A key in a text field that the page didn't take: typing, deleting, moving
+/// the caret, selecting all. (Enter, Tab and the clipboard are the page's
+/// and the platform's.)
+fn agentFieldKey(n: *const Node, w: *Widget, key: agent_input.Key) void {
+    const accel = key.mods & (agent_input.Mods.control | agent_input.Mods.meta) != 0;
+    if (key.text()) |t| return agentInsert(n, w, t);
+    if (accel and key.mods & agent_input.Mods.alt == 0 and key.name.len == 1 and std.ascii.toLower(key.name[0]) == 'a') return agentSelectAll(n, w);
+    if (key.mods & (agent_input.Mods.control | agent_input.Mods.alt | agent_input.Mods.meta) != 0) return;
+    const eq = std.mem.eql;
+    if (n.kind == .textarea) {
+        const buffer = gtk_text_view_get_buffer(w);
+        var it: [80]u8 = undefined;
+        if (eq(u8, key.name, "Enter")) return agentInsert(n, w, "\n");
+        if (eq(u8, key.name, "Backspace")) {
+            if (gtk_text_buffer_delete_selection(buffer, 0, 1) != 0) return;
+            gtk_text_buffer_get_iter_at_mark(buffer, &it, gtk_text_buffer_get_insert(buffer));
+            _ = gtk_text_buffer_backspace(buffer, &it, 0, 1);
+        } else if (eq(u8, key.name, "Delete")) {
+            if (gtk_text_buffer_delete_selection(buffer, 0, 1) != 0) return;
+            var end: [80]u8 = undefined;
+            gtk_text_buffer_get_iter_at_mark(buffer, &it, gtk_text_buffer_get_insert(buffer));
+            end = it;
+            if (gtk_text_iter_forward_char(&end) != 0) gtk_text_buffer_delete(buffer, &it, &end);
+        }
+        return;
+    }
+    var start: c_int = 0;
+    var end: c_int = 0;
+    const selected = gtk_editable_get_selection_bounds(w, &start, &end) != 0;
+    const pos = gtk_editable_get_position(w);
+    if (eq(u8, key.name, "Backspace")) {
+        if (selected) gtk_editable_delete_text(w, start, end) else if (pos > 0) gtk_editable_delete_text(w, pos - 1, pos);
+    } else if (eq(u8, key.name, "Delete")) {
+        if (selected) gtk_editable_delete_text(w, start, end) else gtk_editable_delete_text(w, pos, pos + 1);
+    } else if (eq(u8, key.name, "ArrowLeft")) {
+        gtk_editable_set_position(w, if (selected) start else @max(pos - 1, 0));
+    } else if (eq(u8, key.name, "ArrowRight")) {
+        gtk_editable_set_position(w, if (selected) end else pos + 1);
+    } else if (eq(u8, key.name, "Home")) {
+        gtk_editable_set_position(w, 0);
+    } else if (eq(u8, key.name, "End")) {
+        gtk_editable_set_position(w, -1);
+    }
+}
+
+fn agentSelectAll(n: *const Node, w: *Widget) void {
+    if (n.kind == .textarea) {
+        const buffer = gtk_text_view_get_buffer(w);
+        var start: [80]u8 = undefined;
+        var end: [80]u8 = undefined;
+        gtk_text_buffer_get_start_iter(buffer, &start);
+        gtk_text_buffer_get_end_iter(buffer, &end);
+        return gtk_text_buffer_select_range(buffer, &end, &start);
+    }
+    gtk_editable_select_region(w, 0, -1);
+}
