@@ -4,6 +4,8 @@ Notable changes in Oriel releases.
 
 ## [Unreleased]
 
+## [0.21.0] — 2026-12-07
+
 ### Added
 
 - Native renderer: `<video>` plays on Linux, Windows and macOS, in the
