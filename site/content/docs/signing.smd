@@ -203,6 +203,13 @@ executable in `zig-out/bin` (for a portable download, or the updater's
 Windows refuses the package. Without a pfx or thumbprint the package is
 unsigned and installs only with `Add-AppxPackage -AllowUnsigned`.
 
+**Microsoft Store.** Partner Center signs what you upload, so a Store
+package needs no certificate: set `package.msix.store = true` with
+`publisher` and `identity_name` copied from the app's Product identity page
+(Package/Identity/Publisher and Package/Identity/Name), and upload the
+unsigned `.msix`. It doesn't install locally (its publisher has no
+signature); test with an ordinary unsigned build.
+
 ## [Apple: codesign and notarization]($heading.id('apple'))
 
 | Option | Environment | Meaning |

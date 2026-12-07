@@ -168,6 +168,10 @@ pub const Msix = struct {
     identity_name: ?[]const u8 = null,
     /// The oldest Windows it installs on (TargetDeviceFamily MinVersion).
     min_version: []const u8 = "10.0.17763.0",
+    /// A package to upload to the Microsoft Store: unsigned, with the
+    /// Store's `publisher` and `identity_name` (the app's Product identity
+    /// page in Partner Center). Partner Center signs it, so no certificate.
+    store: bool = false,
 };
 
 /// See `PackageOptions.flatpak` and tools/package/flatpak.zig.
@@ -921,6 +925,7 @@ fn addMsix(ctx: *const Context) *std.Build.Step {
     run.addArgs(&.{ "--min-version", ctx.msix.min_version });
     if (ctx.msix.publisher) |p| run.addArgs(&.{ "--msix-publisher", p });
     if (ctx.msix.identity_name) |n| run.addArgs(&.{ "--identity-name", n });
+    if (ctx.msix.store) run.addArgs(&.{ "--msix-store", "true" });
     for (ctx.permission_kinds) |k| run.addArgs(&.{ "--permission", k });
     for (ctx.msix_capabilities) |c| run.addArgs(&.{ "--capability", c });
     if (ctx.share_send_to) |label| {

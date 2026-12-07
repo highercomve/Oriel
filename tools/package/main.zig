@@ -1975,7 +1975,9 @@ fn packageNsisCmd(gpa: std.mem.Allocator, io: Io, args: []const [:0]const u8) !u
 /// `<out-dir>/<filename>.msix` (tools/package/msix.zig), signed with
 /// signtool when `--pfx` or `--cert-sha1` is given (the .pfx password only
 /// from $ORIEL_MSIX_PFX_PASSWORD), else unsigned (`--msix-publisher` must
-/// then be absent: the publisher carries the unsigned OID).
+/// then be absent: the publisher carries the unsigned OID). `--msix-store
+/// true` is the exception: an upload for the Microsoft Store, unsigned with
+/// the Store's `--msix-publisher` (Partner Center signs it).
 fn packageMsixCmd(gpa: std.mem.Allocator, io: Io, args: []const [:0]const u8) !u8 {
     const what = "package-msix";
     var out_dir: ?[]const u8 = null;
@@ -1997,6 +1999,7 @@ fn packageMsixCmd(gpa: std.mem.Allocator, io: Io, args: []const [:0]const u8) !u
     var cert_sha1: ?[]const u8 = null;
     var timestamp: ?[]const u8 = null;
     var share_label: ?[]const u8 = null;
+    var store_upload = false;
     var permissions: std.ArrayList([]const u8) = .empty;
     defer permissions.deinit(gpa);
     var capabilities: std.ArrayList(msix.Capability) = .empty;
@@ -2039,6 +2042,9 @@ fn packageMsixCmd(gpa: std.mem.Allocator, io: Io, args: []const [:0]const u8) !u
             i += 1;
         } else if (std.mem.eql(u8, arg, "--min-version")) {
             min_version = v;
+            i += 1;
+        } else if (std.mem.eql(u8, arg, "--msix-store")) {
+            store_upload = std.mem.eql(u8, v, "true");
             i += 1;
         } else if (std.mem.eql(u8, arg, "--permission")) {
             try permissions.append(gpa, v);
@@ -2090,8 +2096,16 @@ fn packageMsixCmd(gpa: std.mem.Allocator, io: Io, args: []const [:0]const u8) !u
         std.debug.print("error: {s}: signing needs package.msix.publisher set to the certificate's Subject\n", .{what});
         return 1;
     }
-    if (!signing and msix_publisher != null) {
-        std.debug.print("error: {s}: package.msix.publisher is set but nothing signs the package (-Dmsix-pfx or -Dmsix-cert-sha1)\n", .{what});
+    if (store_upload and signing) {
+        std.debug.print("error: {s}: package.msix.store: Partner Center signs a Store upload, so drop -Dmsix-pfx / -Dmsix-cert-sha1\n", .{what});
+        return 1;
+    }
+    if (store_upload and msix_publisher == null) {
+        std.debug.print("error: {s}: package.msix.store needs package.msix.publisher: the Publisher on the app's Product identity page in Partner Center\n", .{what});
+        return 1;
+    }
+    if (!signing and !store_upload and msix_publisher != null) {
+        std.debug.print("error: {s}: package.msix.publisher is set but nothing signs the package (-Dmsix-pfx or -Dmsix-cert-sha1; or package.msix.store for a Microsoft Store upload)\n", .{what});
         return 1;
     }
     var vbuf: [32]u8 = undefined;

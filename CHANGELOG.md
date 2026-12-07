@@ -2,6 +2,17 @@
 
 Notable changes in Oriel releases.
 
+## [0.20.24] — 2026-12-07
+
+### Added
+
+- `package.msix.store`: an `.msix` to upload to the Microsoft Store.
+  Partner Center signs what you upload, so it is built unsigned with the
+  Store's `publisher` and `identity_name` (the app's Product identity page)
+  and needs no certificate. Before, setting `publisher` without
+  `-Dmsix-pfx` or `-Dmsix-cert-sha1` was refused, so a Store upload could
+  not be built. See docs/signing.md.
+
 ## [0.20.23] — 2026-12-06
 
 ### Added
