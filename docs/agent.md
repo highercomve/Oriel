@@ -117,7 +117,7 @@ of view, and that is the page alone. GDK writes either as PNG.
 The CLI finds the app by its id: `--app`, else the `.id` in the project's
 `build.zig`, else the only dev build running.
 
-#### The native renderer
+### The native renderer
 
 With `-Dnative_ui` the page is a native DOM in the app's own process (no web
 view), and the agent reads it the same way: the same `agent_runtime.js` runs
