@@ -1,0 +1,134 @@
+# Native <video> (the native renderer's players: GStreamer on Linux, Media
+# Foundation on Windows, AVFoundation on macOS): examples/video-native plays
+# a bundled MP4 (file:) and an HLS stream (http: from a local server) and
+# exits 0 only when both sent loadedmetadata and timeupdate. Its JSON
+# report (every event's count, seeked, ended) is printed either way.
+name: Native video
+
+on:
+  push:
+    paths:
+      - "src/native_ui/**"
+      - "examples/video-native/**"
+      - ".github/workflows/native-video.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  ZIG_VERSION: 0.16.0
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    container: ghcr.io/archlinux/archlinux:latest
+    steps:
+      - name: System packages
+        run: >-
+          pacman -Syu --noconfirm --needed git pkgconf gtk4 webkitgtk-6.0 wayland
+          wayland-protocols libxkbcommon libxtst libx11 xorg-server-xvfb xorg-xauth
+          dbus ttf-dejavu python nodejs npm imagemagick
+          gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-libav
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+      - name: Native renderer tests
+        run: zig build test -Dnative_ui --summary all
+      - name: Native JavaScript runtime tests
+        working-directory: src/native_ui/js
+        run: npm ci && npm test
+      - name: Build the example
+        working-directory: examples/video-native
+        run: zig build
+      - name: Play an MP4 and an HLS stream
+        working-directory: examples/video-native
+        run: |
+          python -m http.server 8765 --bind 127.0.0.1 --directory media >/dev/null 2>&1 &
+          sleep 1
+          export ORIEL_VIDEO_HLS=http://127.0.0.1:8765/hls/index.m3u8 ORIEL_VIDEO_RESULT=$PWD/result.json
+          # The result comes first; the first video then plays on for the
+          # screenshot (headless.sh takes it at SHOT_AFTER and stops the app).
+          export ORIEL_VIDEO_HOLD_MS=30000 SHOT=$PWD/linux.png SHOT_AFTER=25
+          status=0
+          timeout 120 ../../scripts/headless.sh ./zig-out/bin/oriel-video-native 2>&1 | grep -E "video|error" || true
+          cat result.json || status=1
+          grep -q '"ok":true' result.json && ! grep -q '"ok":false' result.json || status=1
+          exit $status
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-video-linux
+          path: |
+            examples/video-native/result.json
+            examples/video-native/linux.png
+          if-no-files-found: ignore
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+      - name: Build the example
+        working-directory: examples/video-native
+        run: zig build
+      - name: Play an MP4 and an HLS stream
+        working-directory: examples/video-native
+        shell: pwsh
+        run: |
+          $server = Start-Process python -ArgumentList '-m','http.server','8765','--bind','127.0.0.1','--directory','media' -PassThru -WindowStyle Hidden
+          Start-Sleep -Seconds 2
+          $env:ORIEL_VIDEO_HLS = 'http://127.0.0.1:8765/hls/index.m3u8'
+          $env:ORIEL_VIDEO_RESULT = "$PWD\result.json"
+          $p = Start-Process -FilePath .\zig-out\bin\oriel-video-native.exe -PassThru -RedirectStandardError "$PWD\stderr.txt" -RedirectStandardOutput "$PWD\stdout.txt"
+          if (-not $p.WaitForExit(120000)) { Stop-Process -Id $p.Id -Force; Write-Output "timed out" }
+          Get-Content stderr.txt -ErrorAction SilentlyContinue | Select-String -Pattern 'video|error|warn' | Select-Object -First 80
+          Stop-Process -Id $server.Id -ErrorAction SilentlyContinue
+          if (Test-Path result.json) { Get-Content result.json } else { Write-Output "no result.json"; exit 1 }
+          Write-Output "exit code: $($p.ExitCode)"
+          exit $p.ExitCode
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-video-windows
+          path: |
+            examples/video-native/result.json
+            examples/video-native/stderr.txt
+          if-no-files-found: ignore
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+      - name: Build the example
+        working-directory: examples/video-native
+        run: zig build
+      - name: Play an MP4 and an HLS stream
+        working-directory: examples/video-native
+        run: |
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory media >/dev/null 2>&1 &
+          sleep 1
+          export ORIEL_VIDEO_HLS=http://127.0.0.1:8765/hls/index.m3u8 ORIEL_VIDEO_RESULT=$PWD/result.json
+          status=0
+          ./zig-out/bin/oriel-video-native > out.txt 2>&1 &
+          pid=$!
+          for i in $(seq 1 120); do kill -0 $pid 2>/dev/null || break; sleep 1; done
+          if kill -0 $pid 2>/dev/null; then echo "timed out"; kill $pid; status=1; fi
+          wait $pid || status=$?
+          grep -E "video|error" out.txt | head -80 || true
+          cat result.json || status=1
+          exit $status
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-video-macos
+          path: |
+            examples/video-native/result.json
+            examples/video-native/out.txt
+          if-no-files-found: ignore

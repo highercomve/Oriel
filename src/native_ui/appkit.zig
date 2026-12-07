@@ -15,6 +15,7 @@ const engine_mod = @import("engine.zig");
 const tree_mod = @import("tree.zig");
 const drop_mod = @import("drop.zig");
 const draw = @import("apple_draw.zig");
+const media = @import("media.zig");
 const Shell = @import("../platform/macos/Shell.zig");
 const Engine = engine_mod.Engine;
 const Node = tree_mod.Node;
@@ -52,6 +53,13 @@ pub const Surface = struct {
     invoke_ctx: ?*anyopaque,
     /// Field controls by node id (+1 each, subviews of `view`).
     fields: std.AutoHashMapUnmanaged(i64, Field) = .empty,
+    /// <video> players by node (media.zig), made by the page's first
+    /// host.media call for one; placed like fields (syncVideos).
+    videos: std.AutoHashMapUnmanaged(i64, *Video) = .empty,
+    /// Sampling the players is queued (every media.sample_ms while there
+    /// are any), and a sooner one after an operation.
+    video_timer: bool = false,
+    video_kick: bool = false,
     hovered: i64 = 0,
     updating: bool = false,
     dark: bool = false,
@@ -140,6 +148,7 @@ var next_token: u64 = 1;
 
 var view_class: ?apple.Class = null;
 var holder_class: ?apple.Class = null;
+var video_class: ?apple.Class = null;
 var field_delegate: Object = apple.nil;
 
 fn key(o: id) usize {
@@ -214,6 +223,12 @@ fn classes() void {
     holder_class = apple.defineSubclass("OrielNuiFlippedView", "NSView", &.{}, .{
         .{ "isFlipped", yes },
     });
+    // A video's holder and the view its player layer fills: flipped, and
+    // never hit (clicks go to the page's element under them).
+    video_class = apple.defineSubclass("OrielNuiVideoView", "NSView", &.{}, .{
+        .{ "isFlipped", yes },
+        .{ "hitTest:", hitNothing },
+    });
     // The fields: their class's own, telling the page when they take the
     // keyboard (a click into a text field calls no delegate).
     // An edit in a text field (its field editor's delegate is the field)
@@ -284,7 +299,7 @@ fn withPlatformExtras(gpa: std.mem.Allocator, platform_json: [:0]const u8) ?[:0]
     const body = trimmed[0 .. trimmed.len - 1];
     const sep: []const u8 = if (std.mem.trimEnd(u8, body, " \n").len > 1) "," else "";
     const a = systemAccent();
-    return std.fmt.allocPrintSentinel(gpa, "{s}{s}\"fullKeyboardAccess\":{},\"dpr\":{d},\"accent\":[{d},{d},{d}],\"controls\":[\"check\",\"button\"]}}", .{ body, sep, fka, dpr, a[0], a[1], a[2] }, 0) catch null;
+    return std.fmt.allocPrintSentinel(gpa, "{s}{s}\"fullKeyboardAccess\":{},\"dpr\":{d},\"accent\":[{d},{d},{d}],\"controls\":[\"check\",\"button\",\"video\"]}}", .{ body, sep, fka, dpr, a[0], a[1], a[2] }, 0) catch null;
 }
 
 /// The user's accent color (System Settings > Appearance) in sRGB 0-255:
@@ -373,6 +388,7 @@ pub fn create(gpa: std.mem.Allocator, assets: []const engine_mod.Asset, platform
         .add_timer = addTimer,
         .invoke = invoke,
         .focus = focus,
+        .media = mediaOp,
         .props = propsChanged,
         .text = textChanged,
         .request_frame = requestFrame,
@@ -424,6 +440,9 @@ pub fn destroy(s: *Surface) void {
     var it = s.fields.iterator();
     while (it.next()) |e| dropField(e.value_ptr.*);
     s.fields.deinit(s.gpa);
+    var vit = s.videos.valueIterator();
+    while (vit.next()) |v| dropVideo(s, v.*);
+    s.videos.deinit(s.gpa);
     s.view.msgSend(void, "removeFromSuperview", .{});
     releaseLater(s.view); // it may be in one of its own callbacks
     s.gpa.free(s.label);
@@ -752,6 +771,7 @@ fn removed(ctx: *anyopaque, n: *Node) void {
     const s = surfaceOf(ctx);
     draw.dropNative(n);
     if (s.fields.fetchRemove(n.id)) |kv| dropField(kv.value);
+    if (s.videos.fetchRemove(n.id)) |kv| dropVideo(s, kv.value);
     // Its accessibility element: an assistive app may still hold it (it
     // then reads as gone) or be in one of its callbacks.
     if (s.ax_elements.fetchRemove(n.id)) |kv| {
@@ -776,6 +796,7 @@ fn laidOut(ctx: *anyopaque) void {
     const s = surfaceOf(ctx);
     queueTrim(s);
     syncFields(s);
+    syncVideos(s);
     // Assistive technology: the page changed (its entries, or any render:
     // text and frames), so it reads the tree again.
     if (s.a11y and s.ax_dirty) {
@@ -874,6 +895,357 @@ fn syncFields(s: *Surface) void {
             f.inner.msgSend(void, "setContinuousSpellCheckingEnabled:", .{apple.boolean(n.props.spellcheck)});
         }
         setAccessibilityLabel(f.inner, n.props.al);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// <video>: AVPlayer, its AVPlayerLayer the layer of a view placed at the
+// node's content box inside a holder clipped to what the page shows of it
+// (draw.visibleRect), as a field's. The page drives it through host.media
+// (mediaOp); a timer samples it (sampleVideos) and sends what changed
+// (media.Tracker): no KVO.
+
+/// CoreMedia's CMTime (laid out here: CoreMedia isn't linked).
+const CMTime = extern struct { value: i64, timescale: i32, flags: u32, epoch: i64 };
+const cm_valid: u32 = 1;
+const cm_infinite: u32 = 4 | 8 | 16; // ±infinity, indefinite
+
+fn cmSeconds(t: CMTime) f64 {
+    if (t.flags & cm_valid == 0) return std.math.nan(f64);
+    if (t.flags & cm_infinite != 0) return std.math.inf(f64);
+    if (t.timescale == 0) return std.math.nan(f64);
+    return @as(f64, @floatFromInt(t.value)) / @as(f64, @floatFromInt(t.timescale));
+}
+
+fn cmTime(seconds: f64) CMTime {
+    const scale: i32 = 600_000;
+    return .{ .value = @intFromFloat(@round(std.math.clamp(seconds, 0, 1e7) * scale)), .timescale = scale, .flags = cm_valid, .epoch = 0 };
+}
+
+const cm_zero: CMTime = .{ .value = 0, .timescale = 1, .flags = cm_valid, .epoch = 0 };
+
+const Video = struct {
+    /// The holder (+1) in the page's view, clipped; `inner` (held by it)
+    /// at the whole box, its layer `layer` (+1).
+    holder: Object,
+    inner: Object,
+    layer: Object,
+    player: Object = apple.nil,
+    url: ?[]u8 = null,
+    tracker: media.Tracker = .{},
+    muted: bool = false,
+    volume: f64 = 1,
+    rate: f64 = 1,
+    loop: bool = false,
+    gravity: u8 = 255,
+    /// A seek in flight until its completion handler (onSeekDone) says
+    /// so; `seek_serial` tells which.
+    seeking: bool = false,
+    seek_serial: usize = 0,
+    message_buf: [200]u8 = undefined,
+    message_len: usize = 0,
+};
+
+var next_seek_serial: usize = 1;
+
+fn hitNothing(_: id, _: SEL, _: NSPoint) callconv(.c) id {
+    return null;
+}
+
+fn makeVideo(s: *Surface, n: *Node) !*Video {
+    try s.videos.ensureUnusedCapacity(s.gpa, 1);
+    const zero: NSRect = .{ .origin = .{ .x = 0, .y = 0 }, .size = .{ .width = 1, .height = 1 } };
+    const holder = video_class.?.msgSend(Object, "alloc", .{}).msgSend(Object, "initWithFrame:", .{zero});
+    if (holder.value == null) return error.NoView;
+    errdefer holder.release();
+    holder.msgSend(void, "setWantsLayer:", .{apple.boolean(true)});
+    if (holder.getClass().?.respondsToSelector(apple.objc.sel("setClipsToBounds:"))) holder.msgSend(void, "setClipsToBounds:", .{apple.boolean(true)});
+    holder.msgSend(Object, "layer", .{}).msgSend(void, "setMasksToBounds:", .{apple.boolean(true)});
+    const inner = video_class.?.msgSend(Object, "alloc", .{}).msgSend(Object, "initWithFrame:", .{zero});
+    if (inner.value == null) return error.NoView;
+    const layer = apple.class("AVPlayerLayer").msgSend(Object, "playerLayerWithPlayer:", .{apple.nil}).retain();
+    // A layer-hosting view: the player layer is its layer.
+    inner.msgSend(void, "setLayer:", .{layer});
+    inner.msgSend(void, "setWantsLayer:", .{apple.boolean(true)});
+    holder.msgSend(void, "addSubview:", .{inner});
+    inner.release(); // the holder keeps it
+    holder.msgSend(void, "setHidden:", .{apple.boolean(true)});
+    s.view.msgSend(void, "addSubview:", .{holder});
+    const v = s.gpa.create(Video) catch {
+        holder.msgSend(void, "removeFromSuperview", .{});
+        layer.release();
+        return error.OutOfMemory;
+    };
+    v.* = .{ .holder = holder, .inner = inner, .layer = layer };
+    s.videos.putAssumeCapacity(n.id, v);
+    return v;
+}
+
+fn closePlayer(v: *Video) void {
+    if (v.player.value == null) return;
+    v.player.msgSend(void, "pause", .{});
+    v.layer.msgSend(void, "setPlayer:", .{apple.nil});
+    v.player.msgSend(void, "replaceCurrentItemWithPlayerItem:", .{apple.nil});
+    v.player.release();
+    v.player = apple.nil;
+    v.seeking = false;
+}
+
+fn dropVideo(s: *Surface, v: *Video) void {
+    const pool = apple.objc.AutoreleasePool.init();
+    defer pool.deinit();
+    closePlayer(v);
+    if (v.url) |u| s.gpa.free(u);
+    v.holder.msgSend(void, "removeFromSuperview", .{});
+    releaseLater(v.holder);
+    v.layer.release();
+    s.gpa.destroy(v);
+}
+
+/// A new URL ("" none): true when the player loads afresh.
+fn loadVideo(s: *Surface, v: *Video, url: []const u8) bool {
+    if (v.url) |old| if (std.mem.eql(u8, old, url)) return false;
+    const copy = s.gpa.dupe(u8, url) catch return false;
+    closePlayer(v);
+    if (v.url) |old| s.gpa.free(old);
+    v.url = copy;
+    v.tracker.reset();
+    v.message_len = 0;
+    if (url.len == 0) return true;
+    const ns_url = apple.nsUrl(url);
+    if (ns_url.value == null) {
+        setMessage(v, "not a URL AVFoundation takes");
+        return true;
+    }
+    const item = apple.class("AVPlayerItem").msgSend(Object, "playerItemWithURL:", .{ns_url});
+    const player = apple.class("AVPlayer").msgSend(Object, "alloc", .{}).msgSend(Object, "initWithPlayerItem:", .{item});
+    if (player.value == null) {
+        setMessage(v, "AVPlayer could not be made");
+        return true;
+    }
+    // At the end it pauses (a loop seeks back: sampleVideo).
+    player.msgSend(void, "setActionAtItemEnd:", .{@as(c_long, 1)}); // AVPlayerActionAtItemEndPause
+    player.msgSend(void, "setMuted:", .{apple.boolean(v.muted)});
+    player.msgSend(void, "setVolume:", .{@as(f32, @floatCast(v.volume))});
+    v.player = player;
+    v.layer.msgSend(void, "setPlayer:", .{player});
+    return true;
+}
+
+fn setMessage(v: *Video, text: []const u8) void {
+    v.message_len = @min(text.len, v.message_buf.len);
+    @memcpy(v.message_buf[0..v.message_len], text[0..v.message_len]);
+}
+
+fn startPlaying(v: *Video) void {
+    if (v.player.value == null) return;
+    if (v.rate == 1) v.player.msgSend(void, "play", .{}) else v.player.msgSend(void, "playImmediatelyAtRate:", .{@as(f32, @floatCast(v.rate))});
+}
+
+fn seekVideo(v: *Video, t: f64) void {
+    if (v.player.value == null) return;
+    v.seeking = true;
+    v.seek_serial = next_seek_serial;
+    next_seek_serial +%= 1;
+    if (next_seek_serial == 0) next_seek_serial = 1;
+    var block = apple.contextBlock(onSeekDone, @ptrFromInt(v.seek_serial));
+    v.player.msgSend(void, "seekToTime:toleranceBefore:toleranceAfter:completionHandler:", .{ cmTime(t), cm_zero, cm_zero, block.ptr() });
+}
+
+/// A seek's completion handler (any queue): on the main queue, the video
+/// whose seek it was is done seeking.
+fn onSeekDone(block: *apple.ContextBlock, _: BOOL) callconv(.c) void {
+    apple.asyncMain(block.ctx, seekDoneMain);
+}
+
+fn seekDoneMain(ctx: ?*anyopaque) callconv(.c) void {
+    const serial = @intFromPtr(ctx);
+    var sit = surfaces.valueIterator();
+    while (sit.next()) |sp| {
+        var vit = sp.*.videos.valueIterator();
+        while (vit.next()) |v| if (v.*.seek_serial == serial) {
+            v.*.seeking = false;
+            queueVideoSample(sp.*, 1);
+            return;
+        };
+    }
+}
+
+fn mediaOp(ctx: *anyopaque, node: *Node, op: media.Op, value: f64, text: []const u8, out: *f64) bool {
+    const s = surfaceOf(ctx);
+    const pool = apple.objc.AutoreleasePool.init();
+    defer pool.deinit();
+    const v = s.videos.get(node.id) orelse makeVideo(s, node) catch return false;
+    const now = nowMs();
+    switch (op) {
+        .src => out.* = if (loadVideo(s, v, text)) 1 else 0,
+        .play => {
+            v.tracker.play(now);
+            startPlaying(v);
+        },
+        .pause => {
+            v.tracker.pause();
+            if (v.player.value != null) v.player.msgSend(void, "pause", .{});
+        },
+        .seek => {
+            v.tracker.seek(@max(0, value), now);
+            seekVideo(v, value);
+        },
+        .muted => {
+            v.muted = value != 0;
+            if (v.player.value != null) v.player.msgSend(void, "setMuted:", .{apple.boolean(v.muted)});
+        },
+        .volume => {
+            v.volume = std.math.clamp(value, 0, 1);
+            if (v.player.value != null) v.player.msgSend(void, "setVolume:", .{@as(f32, @floatCast(v.volume))});
+        },
+        .rate => {
+            v.rate = std.math.clamp(value, 0.0625, 16);
+            if (v.player.value != null and v.tracker.want_play) v.player.msgSend(void, "setRate:", .{@as(f32, @floatCast(v.rate))});
+        },
+        .loop => v.loop = value != 0,
+        // A read changes nothing (see gtk.zig's).
+        .time => {
+            out.* = if (v.player.value != null) cmSeconds(v.player.msgSend(CMTime, "currentTime", .{})) else 0;
+            if (!std.math.isFinite(out.*)) out.* = 0;
+            return true;
+        },
+    }
+    if (op != .src or out.* == 1) queueVideoSample(s, 16);
+    return true;
+}
+
+fn nowMs() i64 {
+    return @intFromFloat(CFAbsoluteTimeGetCurrent() * 1000);
+}
+
+/// Sample the players in `ms` (a kick after an operation), and every
+/// media.sample_ms while there are any.
+fn queueVideoSample(s: *Surface, ms: u32) void {
+    if (!s.video_kick) {
+        s.video_kick = true;
+        apple.afterMain(ms, @ptrFromInt(s.token), onVideoKick);
+    }
+    if (!s.video_timer) {
+        s.video_timer = true;
+        apple.afterMain(media.sample_ms, @ptrFromInt(s.token), onVideoTimer);
+    }
+}
+
+fn onVideoKick(p: ?*anyopaque) callconv(.c) void {
+    const s = surfaces.get(@intFromPtr(p)) orelse return;
+    s.video_kick = false;
+    sampleVideos(s.token);
+}
+
+fn onVideoTimer(p: ?*anyopaque) callconv(.c) void {
+    const s = surfaces.get(@intFromPtr(p)) orelse return;
+    if (s.videos.count() == 0) {
+        s.video_timer = false;
+        return;
+    }
+    apple.afterMain(media.sample_ms, p, onVideoTimer);
+    sampleVideos(s.token);
+}
+
+/// Each player's sample, its events sent to the page. The page's handlers
+/// may remove players or close the window: looked up again each time.
+fn sampleVideos(token: u64) void {
+    const pool = apple.objc.AutoreleasePool.init();
+    defer pool.deinit();
+    var ids: [64]i64 = undefined;
+    var count: usize = 0;
+    {
+        const s = surfaces.get(token) orelse return;
+        var it = s.videos.keyIterator();
+        while (it.next()) |k| {
+            if (count == ids.len) break;
+            ids[count] = k.*;
+            count += 1;
+        }
+    }
+    for (ids[0..count]) |vid| {
+        const s = surfaces.get(token) orelse return;
+        const v = s.videos.get(vid) orelse continue;
+        var buf: [1024]u8 = undefined;
+        var w: std.Io.Writer = .fixed(&buf);
+        const any = v.tracker.update(sampleVideo(v), nowMs(), &w) catch false;
+        if (any) _ = s.engine.event(vid, "media", w.buffered());
+    }
+}
+
+fn sampleVideo(v: *Video) media.Sample {
+    if (v.message_len > 0) return .{ .err = .src_not_supported, .message = v.message_buf[0..v.message_len] };
+    if (v.player.value == null) return .{};
+    const item = v.player.msgSend(Object, "currentItem", .{});
+    if (item.value == null) return .{};
+    const status = item.msgSend(c_long, "status", .{});
+    if (status == 2) { // AVPlayerItemStatusFailed
+        const err = item.msgSend(Object, "error", .{});
+        const desc = if (err.value != null) err.msgSend(Object, "localizedDescription", .{}) else apple.nil;
+        setMessage(v, if (desc.value != null) (apple.utf8(desc) orelse "") else "AVFoundation could not play it");
+        return .{ .err = if (v.tracker.ready) .decode else .src_not_supported, .message = v.message_buf[0..v.message_len] };
+    }
+    if (status != 1) return .{}; // not ready yet
+    const time = cmSeconds(v.player.msgSend(CMTime, "currentTime", .{}));
+    const dur = cmSeconds(item.msgSend(CMTime, "duration", .{}));
+    const size = item.msgSend(NSSize, "presentationSize", .{});
+    // Paused at the end (AVPlayerTimeControlStatusPaused).
+    var ended = std.math.isFinite(dur) and time >= dur - 0.05 and v.player.msgSend(c_long, "timeControlStatus", .{}) == 0 and !v.seeking;
+    if (ended and v.loop) {
+        ended = false;
+        seekVideo(v, 0);
+        startPlaying(v);
+    }
+    return .{
+        .ready = true,
+        .time = if (std.math.isFinite(time)) time else 0,
+        .duration = dur,
+        .width = std.math.lossyCast(u32, size.width),
+        .height = std.math.lossyCast(u32, size.height),
+        .seeking = v.seeking,
+        .ended = ended,
+    };
+}
+
+/// AVLayerVideoGravity for CSS object-fit: contain (ResizeAspect), cover
+/// (ResizeAspectFill), fill (Resize).
+fn gravityOf(fit: ?[]const u8) u8 {
+    const f = fit orelse return 0;
+    if (std.mem.eql(u8, f, "cover")) return 1;
+    if (std.mem.eql(u8, f, "fill")) return 2;
+    return 0;
+}
+
+/// Each player's view at its node's content box, its holder cut to what
+/// the page shows of it.
+fn syncVideos(s: *Surface) void {
+    var it = s.videos.iterator();
+    while (it.next()) |e| {
+        const v = e.value_ptr.*;
+        const n = s.engine.tree.get(e.key_ptr.*) orelse {
+            v.holder.msgSend(void, "setHidden:", .{apple.boolean(true)});
+            continue;
+        };
+        const g = gravityOf(n.props.fit);
+        if (g != v.gravity) {
+            v.gravity = g;
+            const name: []const u8 = switch (g) {
+                1 => "AVLayerVideoGravityResizeAspectFill",
+                2 => "AVLayerVideoGravityResize",
+                else => "AVLayerVideoGravityResizeAspect",
+            };
+            if (apple.nsString(name)) |ns| {
+                defer ns.release();
+                v.layer.msgSend(void, "setVideoGravity:", .{ns});
+            }
+        }
+        const r = n.content();
+        const shown = draw.visibleRect(&s.engine.tree, n, r);
+        v.holder.msgSend(void, "setFrame:", .{NSRect{ .origin = .{ .x = shown.x, .y = shown.y }, .size = .{ .width = @max(0, shown.w), .height = @max(0, shown.h) } }});
+        v.inner.msgSend(void, "setFrame:", .{NSRect{ .origin = .{ .x = r.x - shown.x, .y = r.y - shown.y }, .size = .{ .width = @max(1, r.w), .height = @max(1, r.h) } }});
+        const visible = shown.h > 1 and shown.w > 1 and n.frame.w > 1 and n.frame.h > 1 and n.props.vis != false;
+        v.holder.msgSend(void, "setHidden:", .{apple.boolean(!visible)});
     }
 }
 

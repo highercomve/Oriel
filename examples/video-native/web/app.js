@@ -64,11 +64,14 @@ async function check(name, url) {
     first ??= v;
   }
   const ok = results.length > 0 && results.every((r) => r.ok);
-  // For a screenshot: keep the first one playing for a while.
+  // For a screenshot: the result first, then the first one keeps playing
+  // for a while.
   if (urls.hold_ms > 0 && first) {
+    await invoke("report", { ok, text: JSON.stringify(results), exit: false });
     first.loop = true;
     first.play().catch(() => {});
     await sleep(urls.hold_ms);
+    await invoke("quit");
   }
   await invoke("report", { ok, text: JSON.stringify(results) });
 })().catch((e) => {

@@ -16,6 +16,7 @@ var mp4: []const u8 = "";
 var hls: []const u8 = "";
 var result_path: []const u8 = "";
 var hold_ms: u32 = 0;
+var passed = false;
 var io: std.Io = undefined;
 
 pub const Commands = struct {
@@ -23,13 +24,20 @@ pub const Commands = struct {
         return .{ .mp4 = mp4, .hls = hls, .hold_ms = hold_ms };
     }
 
-    pub fn report(_: std.mem.Allocator, args: struct { ok: bool, text: []const u8 }) !void {
+    /// Write the result; then end the app unless `exit` is false (a
+    /// screenshot's run keeps playing, then calls `quit`).
+    pub fn report(_: std.mem.Allocator, args: struct { ok: bool, text: []const u8, exit: bool = true }) !void {
         std.log.info("video-native: {s} {s}", .{ if (args.ok) "PASS" else "FAIL", args.text });
         if (result_path.len > 0) {
             std.Io.Dir.cwd().writeFile(io, .{ .sub_path = result_path, .data = args.text }) catch |err|
                 std.log.err("video-native: can't write {s}: {t}", .{ result_path, err });
         }
-        std.process.exit(if (args.ok) 0 else 1);
+        passed = args.ok;
+        if (args.exit) std.process.exit(if (args.ok) 0 else 1);
+    }
+
+    pub fn quit(_: std.mem.Allocator) !void {
+        std.process.exit(if (passed) 0 else 1);
     }
 };
 pub const Events = struct {};

@@ -19,6 +19,8 @@ const drop_mod = @import("drop.zig");
 const text_measure_cache = @import("text_measure_cache.zig");
 const prof = @import("prof.zig");
 const svg_path = @import("svg_path.zig");
+const media = @import("media.zig");
+const mf = @import("mf_player.zig");
 const Engine = engine_mod.Engine;
 const Node = tree_mod.Node;
 const Radii = tree_mod.Radii;
@@ -56,6 +58,9 @@ const EM_SETCUEBANNER: c.UINT = 0x1501;
 
 const class_name = std.unicode.utf8ToUtf16LeStringLiteral("OrielNativeCanvas");
 const clip_class_name = std.unicode.utf8ToUtf16LeStringLiteral("OrielFieldClip");
+/// A <video>'s clip window and the window its player draws into (videoProc:
+/// clicks go through to the canvas).
+const video_class_name = std.unicode.utf8ToUtf16LeStringLiteral("OrielVideo");
 const prop_old_proc = std.unicode.utf8ToUtf16LeStringLiteral("OrielNuiProc");
 /// On a text field that is a RichEdit (Field.rich).
 const prop_rich = std.unicode.utf8ToUtf16LeStringLiteral("OrielNuiRich");
@@ -313,6 +318,9 @@ pub const Surface = struct {
     transparent: bool = false,
     dark: bool = false,
     fields: std.AutoHashMap(i64, Field),
+    /// <video> players by node (media.zig), made by the page's first
+    /// host.media call for one; placed like fields (syncVideos).
+    videos: std.AutoHashMapUnmanaged(i64, *Video) = .empty,
     /// Decoded pictures by node id (released with the node or a new src).
     images: std.AutoHashMap(i64, Image),
     /// Counts paints: an image's `used` is the paint that last looked at
@@ -449,6 +457,7 @@ pub const Surface = struct {
             .font_x_height = fontXHeight,
             .invoke = invoke,
             .focus = focus,
+            .media = mediaOp,
             .selection = selection,
             .set_selection = setSelection,
             .props = propsChanged,
@@ -480,8 +489,12 @@ pub const Surface = struct {
         // No more display frames for this window.
         if (s.ticking) vsync.disarm(s.hwnd);
         s.ticking = false;
-        // Then the engine: freeing its nodes calls `removed` for the fields.
+        // Then the engine: freeing its nodes calls `removed` for the fields
+        // and the videos.
         s.engine.destroy();
+        var vit = s.videos.valueIterator();
+        while (vit.next()) |v| dropVideo(s, v.*);
+        s.videos.deinit(s.gpa);
         var it = s.fields.valueIterator();
         while (it.next()) |f| freeField(s, f);
         s.fields.deinit();
@@ -653,6 +666,11 @@ fn initShared() !void {
         clip_wc.style = 0;
         clip_wc.lpszClassName = clip_class_name;
         if (c.RegisterClassExW(&clip_wc) == 0 and c.GetLastError() != 1410) return error.RegisterClassFailed;
+        var video_wc = clip_wc;
+        video_wc.lpfnWndProc = videoProc;
+        video_wc.lpszClassName = video_class_name;
+        video_wc.hbrBackground = @ptrCast(@alignCast(c.GetStockObject(c.BLACK_BRUSH)));
+        if (c.RegisterClassExW(&video_wc) == 0 and c.GetLastError() != 1410) return error.RegisterClassFailed;
         class_registered = true;
     }
 }
@@ -1073,6 +1091,7 @@ fn removed(ctx: *anyopaque, node: *Node) void {
         var f = kv.value;
         freeField(s, &f);
     }
+    if (s.videos.fetchRemove(node.id)) |kv| dropVideo(s, kv.value);
 }
 
 fn laidOut(ctx: *anyopaque) void {
@@ -1203,7 +1222,7 @@ const PaintOrder = struct {
         po.next += 1;
         const order = po.next;
         const transparent = clear or (n.props.op orelse 1) <= 0;
-        if (n.kind == .input or n.kind == .textarea or n.kind == .select or n.kind == .check or n.kind == .button) po.fields.put(gpa, n.id, order) catch {};
+        if (n.kind == .input or n.kind == .textarea or n.kind == .select or n.kind == .check or n.kind == .button or n.kind == .video) po.fields.put(gpa, n.id, order) catch {};
         if (!transparent and paintsOpaque(n)) po.occluders.append(gpa, .{ .order = order, .rect = n.clip.intersect(n.frame) }) catch {};
         var it: tree_mod.PaintIter = .{ .kids = n.kids.items };
         while (it.next()) |k| po.walk(gpa, k, transparent);
@@ -1364,11 +1383,242 @@ fn syncFields(s: *Surface) void {
         _ = c.SetWindowPos(f.clip, null, x0, y0, x1 - x0, y1 - y0, c.SWP_NOZORDER | c.SWP_NOACTIVATE | c.SWP_SHOWWINDOW);
         _ = c.SetWindowPos(f.hwnd, null, cx - x0, cy - y0, 0, 0, c.SWP_NOZORDER | c.SWP_NOACTIVATE | c.SWP_NOSIZE | c.SWP_SHOWWINDOW);
     }
+    syncVideos(s, &po);
     // A focus() that came before its field's control did.
     if (s.focus_pending != 0) if (s.fields.get(s.focus_pending)) |f| {
         s.focus_pending = 0;
         _ = c.SetFocus(f.hwnd);
     };
+}
+
+// ---------------------------------------------------------------------------
+// <video>: Media Foundation's engine (mf_player.zig) drawing into a window of
+// ours inside a clip window, both placed like a field's (fieldVisible). The
+// page drives it through host.media (mediaOp); onVideoTimer samples it and
+// sends what changed (media.Tracker).
+
+/// The SetTimer id that samples the players (every media.sample_ms while
+/// there are any, sooner after an operation or an engine event).
+const video_timer: usize = @as(usize, std.math.maxInt(u32)) + 5;
+const WM_VIDEO_WAKE: c.UINT = c.WM_APP + 0x58;
+
+const Video = struct {
+    player: ?*mf.Player = null,
+    url: ?[]u8 = null,
+    /// The clip window (as large as the part that shows) and the player's
+    /// window in it at the whole content box.
+    clip: c.HWND,
+    view: c.HWND,
+    tracker: media.Tracker = .{},
+    muted: bool = false,
+    volume: f64 = 1,
+    rate: f64 = 1,
+    loop: bool = false,
+    fit: mf.Fit = .contain,
+    /// The player's window size and fit it was last placed at.
+    placed: [2]c_int = .{ 0, 0 },
+    placed_fit: mf.Fit = .contain,
+    placed_size: [2]u32 = .{ 0, 0 },
+    open_error: ?[]const u8 = null,
+};
+
+fn videoProc(hwnd: c.HWND, msg: c.UINT, wparam: c.WPARAM, lparam: c.LPARAM) callconv(.winapi) c.LRESULT {
+    switch (msg) {
+        // The page's element takes the clicks (the canvas under it).
+        c.WM_NCHITTEST => return c.HTTRANSPARENT,
+        else => return c.DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+fn makeVideo(s: *Surface, n: *Node) !*Video {
+    try s.videos.ensureUnusedCapacity(s.gpa, 1);
+    const hinst = c.GetModuleHandleW(null);
+    const clip = c.CreateWindowExW(0, video_class_name, null, c.WS_CHILD | c.WS_CLIPCHILDREN | c.WS_CLIPSIBLINGS, 0, 0, 1, 1, s.hwnd, null, hinst, null) orelse return error.CreateWindowFailed;
+    errdefer _ = c.DestroyWindow(clip);
+    const view = c.CreateWindowExW(0, video_class_name, null, c.WS_CHILD | c.WS_VISIBLE, 0, 0, 1, 1, clip, null, hinst, null) orelse return error.CreateWindowFailed;
+    const v = try s.gpa.create(Video);
+    v.* = .{ .clip = clip, .view = view };
+    s.videos.putAssumeCapacity(n.id, v);
+    return v;
+}
+
+fn closePlayer(s: *Surface, v: *Video) void {
+    const p = v.player orelse return;
+    v.player = null;
+    p.close(s.gpa);
+}
+
+fn dropVideo(s: *Surface, v: *Video) void {
+    closePlayer(s, v);
+    if (v.url) |u| s.gpa.free(u);
+    _ = c.DestroyWindow(v.clip);
+    s.gpa.destroy(v);
+}
+
+/// A new URL ("" none): true when the player loads afresh.
+fn loadVideo(s: *Surface, v: *Video, url: []const u8) bool {
+    if (v.url) |old| if (std.mem.eql(u8, old, url)) return false;
+    const copy = s.gpa.dupe(u8, url) catch return false;
+    closePlayer(s, v);
+    if (v.url) |old| s.gpa.free(old);
+    v.url = copy;
+    v.tracker.reset();
+    v.open_error = null;
+    v.placed = .{ 0, 0 };
+    if (url.len == 0) return true;
+    const p = mf.Player.open(s.gpa, url, @ptrCast(v.view.?), @ptrCast(s.hwnd.?), WM_VIDEO_WAKE) catch |err| {
+        v.open_error = switch (err) {
+            error.NoMediaFoundation => "Media Foundation is not available (a Windows N edition needs the Media Feature Pack)",
+            error.CreateFailed => "Media Foundation could not make a player",
+            error.OutOfMemory => "out of memory",
+        };
+        return true;
+    };
+    p.setMuted(v.muted);
+    p.setVolume(v.volume);
+    p.setLoop(v.loop);
+    if (v.rate != 1) p.setRate(v.rate);
+    v.player = p;
+    return true;
+}
+
+fn mediaOp(ctx: *anyopaque, node: *Node, op: media.Op, value: f64, text: []const u8, out: *f64) bool {
+    const s = surfaceOf(ctx);
+    const v = s.videos.get(node.id) orelse makeVideo(s, node) catch return false;
+    const now: i64 = @intCast(c.GetTickCount64());
+    switch (op) {
+        .src => out.* = if (loadVideo(s, v, text)) 1 else 0,
+        .play => {
+            v.tracker.play(now);
+            if (v.player) |p| p.play();
+        },
+        .pause => {
+            v.tracker.pause();
+            if (v.player) |p| p.pause();
+        },
+        .seek => {
+            v.tracker.seek(@max(0, value), now);
+            if (v.player) |p| p.seekTo(value);
+        },
+        .muted => {
+            v.muted = value != 0;
+            if (v.player) |p| p.setMuted(v.muted);
+        },
+        .volume => {
+            v.volume = std.math.clamp(value, 0, 1);
+            if (v.player) |p| p.setVolume(v.volume);
+        },
+        .rate => {
+            v.rate = value;
+            if (v.player) |p| p.setRate(value);
+        },
+        .loop => {
+            v.loop = value != 0;
+            if (v.player) |p| p.setLoop(v.loop);
+        },
+        // A read changes nothing (see gtk.zig's).
+        .time => {
+            out.* = if (v.player) |p| p.position() else 0;
+            return true;
+        },
+    }
+    if (op != .src or out.* == 1) _ = c.SetTimer(s.hwnd, video_timer, 16, null);
+    return true;
+}
+
+fn onVideoTimer(s: *Surface) void {
+    if (s.videos.count() == 0) return;
+    // Again in a while (the canvas's timers are one-shot: onCanvasTimer
+    // killed this one), before the page's handlers run: they may close
+    // the window.
+    _ = c.SetTimer(s.hwnd, video_timer, media.sample_ms, null);
+    const hwnd = s.hwnd;
+    var ids: [64]i64 = undefined;
+    var count: usize = 0;
+    var it = s.videos.keyIterator();
+    while (it.next()) |k| {
+        if (count == ids.len) break;
+        ids[count] = k.*;
+        count += 1;
+    }
+    for (ids[0..count]) |id| {
+        // The page's handlers may remove players or close the window.
+        const p: ?*anyopaque = @ptrFromInt(@as(usize, @bitCast(c.GetWindowLongPtrW(hwnd, c.GWLP_USERDATA))));
+        if (p != @as(?*anyopaque, s)) return;
+        const v = s.videos.get(id) orelse continue;
+        var buf: [1024]u8 = undefined;
+        var w: std.Io.Writer = .fixed(&buf);
+        const any = v.tracker.update(sampleVideo(v), @intCast(c.GetTickCount64()), &w) catch false;
+        if (any) _ = s.engine.event(id, "media", w.buffered());
+    }
+}
+
+fn sampleVideo(v: *Video) media.Sample {
+    if (v.open_error) |msg| return .{ .err = .src_not_supported, .message = msg };
+    const p = v.player orelse return .{};
+    if (p.failure()) |f| return .{ .err = @enumFromInt(std.math.clamp(f.code, 1, 4)), .message = f.message };
+    if (!p.ready()) return .{};
+    const size = p.videoSize();
+    // The picture's place follows the video's size once it's known.
+    if (size[0] != v.placed_size[0] or size[1] != v.placed_size[1]) {
+        v.placed_size = size;
+        v.placed = .{ 0, 0 };
+    }
+    return .{
+        .ready = true,
+        .time = p.position(),
+        .duration = p.duration(),
+        .width = size[0],
+        .height = size[1],
+        .seeking = p.seeking(),
+        .ended = p.ended() and !v.loop,
+    };
+}
+
+fn fitOf(fit: ?[]const u8) mf.Fit {
+    const f = fit orelse return .contain;
+    if (std.mem.eql(u8, f, "fill")) return .fill;
+    if (std.mem.eql(u8, f, "cover")) return .cover;
+    return .contain;
+}
+
+/// Each player's windows at its node's content box, cut to what the page
+/// shows of it (fieldVisible), in the canvas's physical pixels.
+fn syncVideos(s: *Surface, po: *const PaintOrder) void {
+    var it = s.videos.iterator();
+    while (it.next()) |e| {
+        const v = e.value_ptr.*;
+        const n = s.engine.tree.get(e.key_ptr.*) orelse {
+            _ = c.ShowWindow(v.clip, c.SW_HIDE);
+            continue;
+        };
+        v.fit = fitOf(n.props.fit);
+        const box = n.content();
+        if (n.frame.w <= 1 or n.frame.h <= 1 or n.props.vis == false) {
+            _ = c.ShowWindow(v.clip, c.SW_HIDE);
+            continue;
+        }
+        const vis = fieldVisible(po, n, box);
+        const cx = px(box.x * s.scale);
+        const cy = px(box.y * s.scale);
+        const w: c_int = @max(1, px(box.w * s.scale));
+        const h: c_int = @max(1, px(box.h * s.scale));
+        const x0 = @max(cx, px(vis.x * s.scale));
+        const y0 = @max(cy, px(vis.y * s.scale));
+        const x1 = @min(cx + w, px((vis.x + vis.w) * s.scale));
+        const y1 = @min(cy + h, px((vis.y + vis.h) * s.scale));
+        if (x1 <= x0 or y1 <= y0) {
+            _ = c.ShowWindow(v.clip, c.SW_HIDE);
+            continue;
+        }
+        _ = c.SetWindowPos(v.clip, null, x0, y0, x1 - x0, y1 - y0, c.SWP_NOZORDER | c.SWP_NOACTIVATE | c.SWP_SHOWWINDOW);
+        _ = c.SetWindowPos(v.view, null, cx - x0, cy - y0, w, h, c.SWP_NOZORDER | c.SWP_NOACTIVATE);
+        if (v.player) |p| if (v.placed[0] != w or v.placed[1] != h or v.placed_fit != v.fit) {
+            v.placed = .{ w, h };
+            v.placed_fit = v.fit;
+            p.place(w, h, v.fit);
+        };
+    }
 }
 
 fn setPlaceholder(s: *Surface, f: *Field, ph: []const u8) void {
@@ -3130,6 +3380,11 @@ fn canvasProc(hwnd: c.HWND, msg: c.UINT, wparam: c.WPARAM, lparam: c.LPARAM) cal
             onDisplayFrame(s, hwnd);
             return 0;
         },
+        // A player's engine said something (mf_player.zig, from its thread).
+        WM_VIDEO_WAKE => {
+            if (s.videos.count() > 0) _ = c.SetTimer(hwnd, video_timer, 1, null);
+            return 0;
+        },
         c.WM_TIMER => {
             onCanvasTimer(s, hwnd, wparam);
             return 0;
@@ -3166,6 +3421,7 @@ fn onCanvasTimer(s: *Surface, hwnd: c.HWND, wparam: c.WPARAM) void {
         return;
     }
     if (wparam == warm_timer) return onWarmTimer(s, hwnd);
+    if (wparam == video_timer) return onVideoTimer(s);
     if (wparam == trim_timer) {
         s.trim_armed = false;
         const freed = s.engine.tree.trimPools();
@@ -5060,7 +5316,7 @@ fn withAccent(gpa: std.mem.Allocator, platform_json: [:0]const u8, a: [3]u8, for
     const body = body_buf.items;
     const sep: []const u8 = if (std.mem.trimEnd(u8, body, " \n").len > 1) "," else "";
     // controls: the kinds made native here (docs/design/native-controls-a11y-design.md 1.1).
-    return std.fmt.allocPrintSentinel(gpa, "{s}{s}\"accent\":[{d},{d},{d}],\"controls\":[\"check\",\"button\"]}}", .{ body, sep, a[0], a[1], a[2] }, 0) catch null;
+    return std.fmt.allocPrintSentinel(gpa, "{s}{s}\"accent\":[{d},{d},{d}],\"controls\":[\"check\",\"button\",\"video\"]}}", .{ body, sep, a[0], a[1], a[2] }, 0) catch null;
 }
 
 /// Forced colors (Windows high contrast, platform.forcedColors): the
