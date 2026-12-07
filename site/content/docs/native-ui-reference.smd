@@ -409,7 +409,7 @@ own (the `controls` attribute is ignored).
 | Platform | Player | Notes |
 |---|---|---|
 | Linux | GStreamer's `playbin`, frames shown in a `GtkPicture` | `libgstreamer-1.0` is loaded when the first video plays; it plays what the installed plugins decode (`gst-plugins-good` for http and MP4, `gst-plugins-bad` for HLS, `gst-libav` for H.264 and most codecs) |
-| Windows | Media Foundation's `IMFMediaEngine` in a child window | HLS where the system's Media Foundation has its HLS source; a Windows "N" edition needs the Media Feature Pack (else an `error` event) |
+| Windows | Media Foundation's `IMFMediaEngine` in a child window | HLS through Media Foundation's own HLS source: checked with a master playlist of H.264 and AAC in MPEG-TS (a video-only stream opened at its media playlist got no metadata). A Windows "N" edition needs the Media Feature Pack (else an `error` event). `ORIEL_NUI_MEDIA=1` logs the engine's events and states |
 | macOS | `AVPlayer` with an `AVPlayerLayer` | MP4, HLS and what AVFoundation plays |
 | Android, iOS | — | Laid out as a box, not played: `play()` rejects with `NotSupportedError` |
 
