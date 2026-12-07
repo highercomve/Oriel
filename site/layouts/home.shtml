@@ -140,6 +140,10 @@
 					<h3>Canvas from JavaScript or Zig</h3>
 					<p>Breakout runs either way, in both renderers. Numeric canvas recording and transform updates reduce work per frame; the render bench covers rows, animation, canvas and memory on Android and desktop. Battery savings have not been established.</p>
 				</article>
+				<article class="feature">
+					<h3>Video in the platform's player</h3>
+					<p>A <code>&lt;video&gt;</code> element plays MP4 and HLS in GStreamer on Linux, Media Foundation on Windows and AVPlayer on macOS, at the element's box, with the page drawing its own controls. Android and iOS don't play it yet.</p>
+				</article>
 			</div>
 			<p><a class="btn btn-ghost" href="$site.page('docs/native-renderer').link()">Explore the native renderer</a></p>
 			<p><a href="$site.page('docs/changelog').link()">Read the changelog</a></p>

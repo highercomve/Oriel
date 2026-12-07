@@ -35,7 +35,7 @@ For a small file the user picked, read it in a command ([Files]($link.page('docs
 
 | Platform | HTTP server | Scheme | Path confinement |
 |---|---|---|---|
-| Linux | loopback; optional all IPv4 interfaces | `app://app/media/` (WebKitGTK): `fetch`, XHR, `<img>`; not `<video>`/`<audio>`. Not with `-Dnative_ui` | `openat2(RESOLVE_BENEATH)`, Linux 5.6+ |
+| Linux | loopback; optional all IPv4 interfaces | `app://app/media/` (WebKitGTK): `fetch`, XHR, `<img>`; not `<video>`/`<audio>`. Not with `-Dnative_ui`, where `<video>` plays the server's http URL | `openat2(RESOLVE_BENEATH)`, Linux 5.6+ |
 | Windows | loopback; optional all IPv4 interfaces | `https://app.localhost/media/` (WebView2 `WebResourceRequested`) | lexical checks, then `GetFinalPathNameByHandleW` below the root |
 | macOS | loopback; optional all IPv4 interfaces | `app://app/media/` (`WKURLSchemeHandler`) | `fcntl(F_GETPATH)` below the root; `O_NOFOLLOW_ANY` for `.refuse_all` |
 | Android | — | `https://app.localhost/media/` (the WebView's request interception, `OrielMedia.kt`); also a `Source` (`scheme.setSource`) | the canonical path below the root |

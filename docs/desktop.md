@@ -322,7 +322,9 @@ See [Lifecycle](lifecycle.md) and
   buffers). Setting `WEBKIT_DISABLE_DMABUF_RENDERER=1` yourself still
   works around a blank window, but turns GPU compositing off: `<video>`
   then shows few frames. For formats WebKit won't play, or smoother video,
-  use [`oriel.video`](video.md).
+  use [`oriel.video`](video.md), or build with the
+  [native renderer](native-renderer.md), whose `<video>`
+  plays in GStreamer directly.
 - **Linux: `always_on_top/skip_taskbar/placement need layer-shell on
   Wayland`**: build with `-Dlayer_shell=true` and install gtk4-layer-shell, or
   run under X11.

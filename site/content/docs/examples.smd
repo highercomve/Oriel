@@ -19,6 +19,7 @@ is. Build one from its directory with `zig build` (or `oriel run`); add
 | [system-monitor]($link.ref('system-monitor')) | Live CPU, memory, disks, network and processes, sampled in Zig on Linux, Windows and macOS |
 | [render-bench]($link.ref('render-bench')) | One page timed in the WebView and the native renderer |
 | [canvas-demo]($link.ref('canvas-demo')) | The 2d canvas: shapes, text, animation and calls that must not break the window |
+| [video-native]($link.ref('video-native')) | `<video>` in the native renderer: an MP4 and an HLS stream played and checked on Linux, Windows and macOS |
 
 # [showcase]($heading.id('showcase'))
 
@@ -249,6 +250,29 @@ zig build -Dnative_ui -p zig-out-native && ./zig-out-native/bin/oriel-canvas-dem
 ```
 
 []($image.siteAsset('screenshots/canvas-demo.png').alt('The canvas demo in the WebView: shapes and text, moving balls, and the hostile canvas still drawing'))
+
+# [video-native]($heading.id('video-native'))
+
+[`examples/video-native`](https://github.com/highercomve/Oriel/tree/main/examples/video-native):
+`<video>` in the native renderer. The page plays an MP4 (a `file://` URL)
+and an HLS stream (`http://`), logs the media events, and reports whether
+each video sent `loadedmetadata` and `timeupdate`; the app exits 0 when
+both did. CI runs it on Linux, Windows and macOS
+(`.github/workflows/native-video.yml`), with `serve.py` serving the HLS
+playlist and segments with byte ranges and the MIME types players expect.
+
+```sh
+cd examples/video-native
+python3 serve.py 8765 media &
+ORIEL_VIDEO_HLS=http://127.0.0.1:8765/hls/playback.m3u8 \
+  zig build -Dnative_ui run
+```
+
+`ORIEL_VIDEO_HOLD_MS=20000` keeps it playing (for a screenshot) before it
+reports. On Linux the player needs GStreamer's `gst-plugins-good`,
+`gst-plugins-bad` (HLS) and `gst-libav`.
+
+[]($image.siteAsset('screenshots/video-native.png').alt('The video-native example on Linux: the MP4 and the HLS stream playing in the native renderer'))
 
 # [Built with Oriel]($heading.id('built-with-oriel'))
 

@@ -2,7 +2,7 @@
 
 # Video
 
-A native video player over the window, for what the WebView's <video> can't play: camcorder MPEG-TS, WMV, ProRes, or a GPU where the WebView's video is slow.
+A native video player over the window, for what the WebView's <video> can't play: camcorder MPEG-TS, WMV, ProRes, or a GPU where the WebView's video is slow. With the native renderer, <video> itself plays natively.
 
 `oriel.video` shows a **native video player** over the app's window: the
 video fills the window, with the platform's own controls (play, pause,
@@ -14,6 +14,13 @@ MPEG-TS from camcorders (`.mts`, `.m2ts`), WMV/ASF and ProRes even when
 GStreamer on the system plays them, and on some NVIDIA setups it can't
 show video smoothly. The native player plays what the platform plays,
 drawn by the GPU.
+
+This module is for WebView apps. An app built with the
+[native renderer](native-renderer.md) doesn't need it: its
+page's plain `<video>` element already plays in the platform's player
+(GStreamer, Media Foundation or AVPlayer) at the element's box, with the
+page's own controls
+([Native UI reference](native-ui-reference.md#video)).
 
 ## Availability
 

@@ -13,7 +13,7 @@ fields, selects and sliders placed over it. There is no browser engine and
 no renderer process.
 
 It is **experimental**. It runs the HTML and CSS an app's interface uses
-(flexbox, the cascade, transitions, forms, canvas), not the whole web
+(flexbox, the cascade, transitions, forms, canvas, video), not the whole web
 platform; the [reference](native-ui-reference.md) lists
 exactly what it supports. A page that uses something outside it still
 runs: the unsupported part is ignored.
@@ -195,7 +195,7 @@ cached on the node and by content and width (`text_measure_cache.zig`).
 
 **The backend** draws. One view draws the whole page (boxes, borders,
 gradients, shadows, styled text, SVG icons, canvases) and the form fields
-are the platform's widgets placed over it, each clipped to the part of its
+and `<video>` players are the platform's own views placed over it, each clipped to the part of its
 box the page shows. Those fields bring the system keyboard, selection,
 autocorrect and input methods with them. Pointer, key, text, focus, scroll
 and drag events come back from the backend as engine events, which the
@@ -274,6 +274,7 @@ page can't get around it by replacing globals.
 | Node tree | `tree.zig`, `dom_stamp.zig`, `slab_pool.zig` | Yoga layout, paint order, sticky, tables, scrolling, hit testing, stamped rows |
 | Backends | `gtk.zig`, `win32.zig`, `appkit.zig`, `uikit.zig` with `apple_draw.zig`, `android.zig` with `OrielNative.kt` | One view draws the page; platform widgets for the fields |
 | Canvas from Zig | `zig_canvas.zig` | `oriel.canvas`: the app's Zig code draws into a page's canvas |
+| Video | `js/src/media.js`, `media.zig`, `gst_player.zig` (Linux), `mf_player.zig` (Windows), `appkit.zig` (macOS) | `<video>`: the page's `HTMLMediaElement` calls `__host.media`, the backend's player plays at the element's box, and sampled state comes back as `media` events |
 
 ## Examples
 
@@ -389,6 +390,47 @@ Sync commands run on the main thread, which is where `open`, `onFrame` and
 `commit` must be called. In the web view build `oriel.canvas` doesn't exist
 (`oriel.canvas.available` is false); an app that supports both draws with
 the page's 2d context there.
+
+### Play a video
+
+A `<video>` plays in the platform's player (GStreamer on Linux, Media
+Foundation on Windows, AVPlayer on macOS) at the element's box, MP4 or
+HLS. There are no built-in controls, so the page draws its own:
+
+```html
+<video id="clip" src="https://example.com/clip/playback.m3u8"></video>
+<button id="toggle">Play</button>
+<input id="scrub" type="range" min="0" max="1000" step="any">
+<span id="time">0:00</span>
+```
+
+```js
+const video = document.getElementById("clip");
+const toggle = document.getElementById("toggle");
+const scrub = document.getElementById("scrub");
+const time = document.getElementById("time");
+const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+toggle.onclick = () => (video.paused ? video.play() : video.pause());
+video.addEventListener("play", () => (toggle.textContent = "Pause"));
+video.addEventListener("pause", () => (toggle.textContent = "Play"));
+video.addEventListener("timeupdate", () => {
+  time.textContent = fmt(video.currentTime);
+  if (video.duration) scrub.value = String((video.currentTime / video.duration) * 1000);
+});
+scrub.addEventListener("change", () => {
+  video.currentTime = (Number(scrub.value) / 1000) * video.duration; // seeks
+});
+video.addEventListener("error", () => console.log("can't play:", video.error.message));
+```
+
+The player is a platform view over the page: keep menus and dialogs from
+overlapping a playing video, or pause it while they're open. Keep the
+`<video>` element in the document while it plays; removing it frees the
+player. `examples/video-native` plays an MP4 and an HLS stream and checks
+the events; the
+[reference](native-ui-reference.md#video) has the
+whole API, the formats per platform and the limits.
 
 ### Script a page, headless
 
