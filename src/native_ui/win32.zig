@@ -1401,7 +1401,7 @@ fn syncFields(s: *Surface) void {
 
 /// The SetTimer id that samples the players (every media.sample_ms while
 /// there are any, sooner after an operation or an engine event).
-const video_timer: usize = @as(usize, std.math.maxInt(u32)) + 5;
+const video_timer: usize = @as(usize, std.math.maxInt(u32)) + 8;
 const WM_VIDEO_WAKE: c.UINT = c.WM_APP + 0x58;
 
 const Video = struct {
