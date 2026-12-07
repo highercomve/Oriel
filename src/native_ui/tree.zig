@@ -29,7 +29,7 @@ pub fn warnTooDeep(what: []const u8) void {
     log.warn("{s}: the view is nested deeper than {d} nodes; deeper ones are left out", .{ what, max_walk_depth });
 }
 
-pub const Kind = enum { view, text, input, textarea, select, icon, image, canvas, button, check };
+pub const Kind = enum { view, text, input, textarea, select, icon, image, canvas, button, check, video };
 pub const BorderStyle = enum { dashed, dotted };
 /// CSS outline (render.js outlinePart): `w` wide, `o` out from the border
 /// box, solid unless `s`; drawn around the box (its corners rounded by
@@ -4161,6 +4161,34 @@ test "equal unwrapped text metrics reuse frames but invalidate future wrapping" 
     t.layout();
     try std.testing.expect(try t.updateText(1, "wide text"));
     try std.testing.expect(t.dirty); // changed intrinsic width
+}
+
+test "a video node: a replaced box with its own kind, object-fit and size" {
+    if (!@import("build_options").native_ui) return error.SkipZigTest;
+    var ctx: u8 = 0;
+    var t = Tree.init(std.testing.allocator, &ctx, testMeasure);
+    defer t.deinit();
+    // render.js: width from CSS, the height from the video's ratio (16:9
+    // once its metadata came).
+    try t.apply(
+        \\[["c",900,"view"],["c",901,"video"],["p",900,{"w":800,"h":600,"ai":"flex-start"}],
+        \\["p",901,{"w":320,"ar":1.7777778,"fs":0,"fit":"cover","click":true}],
+        \\["k",900,[901]],["r",900]]
+    );
+    t.layout();
+    const v = t.get(901).?;
+    try std.testing.expectEqual(Kind.video, v.kind);
+    try std.testing.expectEqualStrings("cover", v.props.fit.?);
+    const c = v.content();
+    try std.testing.expectEqual(@as(f32, 320), c.w);
+    try std.testing.expectApproxEqAbs(@as(f32, 180), c.h, 0.5);
+    // Its children don't render: a video node is a leaf like an image.
+    try t.apply(
+        \\[["c",902,"video"],["p",902,{"w":300,"h":150}],["k",900,[901,902]]]
+    );
+    t.layout();
+    try std.testing.expectEqual(@as(f32, 150), t.get(902).?.frame.h);
+    try std.testing.expectEqual(Kind.video, std.meta.stringToEnum(Kind, "video").?);
 }
 
 test "a node can't become its own descendant" {

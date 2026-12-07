@@ -1743,7 +1743,7 @@ globalThis.btoa ??= (s) => {
       return this._list.map(([k, v]) => enc(k) + "=" + enc(v)).join("&");
     }
   };
-  var URL = class _URL {
+  var URL2 = class _URL {
     constructor(input, base2) {
       const b = base2 === void 0 ? null : base2 instanceof _URL ? base2._u : String(base2);
       const u = resolve(String(input).trim(), b);
@@ -1848,7 +1848,7 @@ globalThis.btoa ??= (s) => {
     }
   };
   function installURL(g2) {
-    if (typeof g2.URL !== "function") g2.URL = URL;
+    if (typeof g2.URL !== "function") g2.URL = URL2;
     if (typeof g2.URLSearchParams !== "function" || !g2.URLSearchParams.prototype.getAll) g2.URLSearchParams = URLSearchParams;
   }
 
@@ -5739,24 +5739,24 @@ globalThis.btoa ??= (s) => {
   function getMediaElements(where) {
     return getElementsByTagName("media:content", where).map((elem) => {
       const { attribs } = elem;
-      const media = {
+      const media2 = {
         medium: attribs["medium"],
         isDefault: !!attribs["isDefault"]
       };
       for (const attrib of MEDIA_KEYS_STRING) {
         if (attribs[attrib]) {
-          media[attrib] = attribs[attrib];
+          media2[attrib] = attribs[attrib];
         }
       }
       for (const attrib of MEDIA_KEYS_INT) {
         if (attribs[attrib]) {
-          media[attrib] = parseInt(attribs[attrib], 10);
+          media2[attrib] = parseInt(attribs[attrib], 10);
         }
       }
       if (attribs["expression"]) {
-        media.expression = attribs["expression"];
+        media2.expression = attribs["expression"];
       }
-      return media;
+      return media2;
     });
   }
   function getOneElement(tagName19, node) {
@@ -8000,24 +8000,24 @@ globalThis.btoa ??= (s) => {
   function getMediaElements2(where) {
     return getElementsByTagName2("media:content", where).map((element) => {
       const { attribs } = element;
-      const media = {
+      const media2 = {
         medium: attribs["medium"],
         isDefault: !!attribs["isDefault"]
       };
       for (const attrib of MEDIA_KEYS_STRING2) {
         if (attribs[attrib]) {
-          media[attrib] = attribs[attrib];
+          media2[attrib] = attribs[attrib];
         }
       }
       for (const attrib of MEDIA_KEYS_INT2) {
         if (attribs[attrib]) {
-          media[attrib] = Number.parseInt(attribs[attrib], 10);
+          media2[attrib] = Number.parseInt(attribs[attrib], 10);
         }
       }
       if (attribs["expression"]) {
-        media.expression = attribs["expression"];
+        media2.expression = attribs["expression"];
       }
-      return media;
+      return media2;
     });
   }
   function getOneElement2(tagName19, node) {
@@ -8757,22 +8757,22 @@ globalThis.btoa ??= (s) => {
       return (element) => context.includes(element) && next(element);
     },
     lang(next, code, { adapter: adapter2 }) {
-      const ranges = code.split(",").map((r) => r.trim()).filter((r) => r.length > 0).map((r) => r.replace(/^['"]|['"]$/g, "").toLowerCase().split("-"));
+      const ranges2 = code.split(",").map((r) => r.trim()).filter((r) => r.length > 0).map((r) => r.replace(/^['"]|['"]$/g, "").toLowerCase().split("-"));
       return function lang(element) {
         let node = element;
         while (node != null) {
           const value = adapter2.getAttributeValue(node, "xml:lang") ?? adapter2.getAttributeValue(node, "lang");
           if (value != null) {
             if (!value) {
-              return ranges.some((r) => r[0] === "") && next(element);
+              return ranges2.some((r) => r[0] === "") && next(element);
             }
             const tag = value.toLowerCase().split("-");
-            return ranges.some((r) => extendedFilter(tag, r)) && next(element);
+            return ranges2.some((r) => extendedFilter(tag, r)) && next(element);
           }
           const parent = adapter2.getParent(node);
           node = parent != null && adapter2.isTag(parent) ? parent : null;
         }
-        return ranges.some((r) => r[0] === "") && next(element);
+        return ranges2.some((r) => r[0] === "") && next(element);
       };
     },
     hover: dynamicStatePseudo("isHovered"),
@@ -13236,7 +13236,7 @@ globalThis.btoa ??= (s) => {
     const rules = [];
     rules.keyframes = {};
     let order = orderBase;
-    function block(text, media) {
+    function block(text, media2) {
       let i = 0;
       while (i < text.length) {
         const open = text.indexOf("{", i);
@@ -13262,7 +13262,7 @@ globalThis.btoa ??= (s) => {
         i = j;
         if (prelude.startsWith("@media")) {
           const q = prelude.slice(6).trim();
-          block(body, media ? `${media} and ${q}` : q);
+          block(body, media2 ? `${media2} and ${q}` : q);
         } else if (/^@(-webkit-)?keyframes\s/.test(prelude)) {
           rules.keyframes[prelude.split(/\s+/)[1]] = keyframes(body);
         } else if (prelude.startsWith("@")) {
@@ -13282,7 +13282,7 @@ globalThis.btoa ??= (s) => {
               sel = sel.replace(/:focus-visible(?![-\w])/g, "[data-nui-focus-visible]").replace(/:focus(?![-\w])/g, "[data-nui-focus]").replace(/:hover(?![-\w])/g, "[data-nui-hover]").replace(/:active(?![-\w])/g, "[data-nui-active]").replace(/:modal(?![-\w])/g, "[data-nui-modal]").replace(/:popover-open(?![-\w])/g, "[data-nui-popover-open]");
               if (/::|:hover|:focus|:active|:visited/.test(sel)) continue;
             }
-            rules.push({ sel, pseudo, spec: specificity(sel), decls, media, order: order++, match: null });
+            rules.push({ sel, pseudo, spec: specificity(sel), decls, media: media2, order: order++, match: null });
           }
         }
       }
@@ -13793,7 +13793,7 @@ globalThis.btoa ??= (s) => {
       return _StyleEngine.sheetOf(owner, css, [_StyleEngine.part(css, parsed)]);
     }
     static part(text, parsed = sheetData(text)) {
-      const rules = parsed.rules.map(([sel, pseudo, spec, decls, media, key2]) => ({ sel, pseudo, spec, decls, media, key: key2, order: 0, match: null }));
+      const rules = parsed.rules.map(([sel, pseudo, spec, decls, media2, key2]) => ({ sel, pseudo, spec, decls, media: media2, key: key2, order: 0, match: null }));
       return { text, rules, keyframes: parsed.keyframes || {} };
     }
     static sheetOf(owner, css, parts) {
@@ -15612,6 +15612,8 @@ html, body, div, section, main, header, footer, nav, article, aside, form, field
 h1, h2, h3, h4, h5, h6, pre, blockquote, figure, figcaption, details, summary, address, hr { display: block; }
 head, script, style, template, title, meta, link, noscript, datalist, option, [hidden] { display: none; }
 li { display: list-item; }
+/* A video's picture fits its box, as in browsers (Chromium's UA sheet). */
+video { object-fit: contain; }
 /* <details>: the summary with its disclosure triangle (the rest of a
    closed one is hidden by style(), whatever the page's CSS says). */
 details > summary { display: list-item; list-style-type: disclosure-closed; list-style-position: inside; }
@@ -17027,6 +17029,33 @@ input[type="range"] { height: 20px; margin: 2px; }
         }
         return this.put(nodes, id, "image", props, [], fixedNode);
       }
+      if (tag === "video" && nativeControls.has("video")) {
+        (this.mediaEls ??= /* @__PURE__ */ new Set()).add(el);
+        const own = this.mediaSize?.(el);
+        const [nw, nh] = own || [300, 150];
+        for (const [k, a] of [["w", "width"], ["h", "height"]]) {
+          const v = el.getAttribute(a);
+          if (props[k] === void 0 && v && /^[\d.]+(px)?$/.test(v.trim())) props[k] = parseFloat(v);
+        }
+        const ratio = nh > 0 ? nw / nh : 2;
+        const stretched = ctx.blockify && /^column/.test(parentCS?.["flex-direction"] || "") && ["stretch", "normal", void 0].includes(cs["align-self"] && cs["align-self"] !== "auto" ? cs["align-self"] : parentCS?.["align-items"]);
+        if (props.w === void 0 && props.h === void 0) {
+          if (stretched) props.ar = ratio;
+          else if (narrowable(props, cs, parentCS)) {
+            const cap = typeof props.maxw === "number" ? Math.min(props.maxw, nw) : nw;
+            props.maxw = cap;
+            props.maxh = cap / ratio;
+            props.ar = ratio;
+          } else {
+            props.w = nw;
+            props.h = nh;
+          }
+        } else if (props.w === void 0 || props.h === void 0) props.ar = ratio;
+        props.fs = 0;
+        props.fit = cs["object-fit"] || "contain";
+        this.putClick(props, el);
+        return this.put(nodes, id, "video", props, [], fixedNode);
+      }
       if (tag === "canvas") {
         if (this.host.canvasOps) this.canvasEls.set(el, id);
         else this.volatile.add(el);
@@ -17803,7 +17832,7 @@ input[type="range"] { height: 20px; margin: 2px; }
     }
     isInline(el, parentCS, rematch = false) {
       if (SKIP2.has(el.localName)) return true;
-      if (el.localName === "svg" || el.localName === "input" || el.localName === "textarea" || el.localName === "select" || el.localName === "button" || el.localName === "img" || el.localName === "canvas") return false;
+      if (el.localName === "svg" || el.localName === "input" || el.localName === "textarea" || el.localName === "select" || el.localName === "button" || el.localName === "img" || el.localName === "canvas" || el.localName === "video" && nativeControls.has("video")) return false;
       const cs = this.style(el, parentCS, rematch);
       const d = cs.display || "inline";
       if (d !== "inline") return false;
@@ -20340,6 +20369,475 @@ input[type="range"] { height: 20px; margin: 2px; }
     }
   };
 
+  // src/media.js
+  var HAVE_NOTHING = 0;
+  var HAVE_METADATA = 1;
+  var HAVE_ENOUGH_DATA = 4;
+  var NETWORK_EMPTY = 0;
+  var NETWORK_IDLE = 1;
+  var NETWORK_LOADING = 2;
+  var NETWORK_NO_SOURCE = 3;
+  var ERR = { 1: "MEDIA_ERR_ABORTED", 2: "MEDIA_ERR_NETWORK", 3: "MEDIA_ERR_DECODE", 4: "MEDIA_ERR_SRC_NOT_SUPPORTED" };
+  var PLAYABLE = /^(https?|file):\/\/./i;
+  var domError = (name, msg) => typeof DOMException === "function" ? new DOMException(msg, name) : Object.assign(new Error(msg), { name });
+  var MediaError = class {
+    constructor(code, message) {
+      this.code = code;
+      this.message = message || "";
+    }
+  };
+  for (const [code, name] of Object.entries(ERR)) MediaError[name] = MediaError.prototype[name] = +code;
+  function ranges(start, end) {
+    const has = Number.isFinite(start) && Number.isFinite(end) && end > start;
+    const check2 = (i) => {
+      if (!has || i !== 0) throw domError("IndexSizeError", "no such range");
+    };
+    return { length: has ? 1 : 0, start(i) {
+      check2(i);
+      return start;
+    }, end(i) {
+      check2(i);
+      return end;
+    } };
+  }
+  var fresh = () => ({
+    src: "",
+    paused: true,
+    ended: false,
+    seeking: false,
+    time: 0,
+    at: 0,
+    advancing: false,
+    duration: NaN,
+    ready: HAVE_NOTHING,
+    network: NETWORK_EMPTY,
+    error: null,
+    muted: null,
+    volume: 1,
+    rate: 1,
+    defaultRate: 1,
+    vw: 0,
+    vh: 0,
+    plays: [],
+    seekWanted: false
+  });
+  function installMedia({ document: document2, host: host2, renderer: renderer2, trusted: trusted2, internalWeak: internalWeak5, Event: Event2, supported: supported2 }) {
+    const states = internalWeak5(/* @__PURE__ */ new WeakMap());
+    const st = (el) => {
+      let s = states.get(el);
+      if (!s) states.set(el, s = fresh());
+      return s;
+    };
+    const now = () => host2.now ? host2.now() : Date.now();
+    const fire = (el, ...types) => queueMicrotask(() => {
+      for (const t of types) el.dispatchEvent(trusted2(new Event2(t)));
+    });
+    const idOf = (el) => {
+      const r = renderer2();
+      if (!r) return null;
+      r.render();
+      return r.idOf(el, "el");
+    };
+    function op(el, name, value) {
+      if (!supported2 || !host2.media) return void 0;
+      const id = idOf(el);
+      return id === null ? void 0 : host2.media(id, name, value);
+    }
+    function srcOf(el) {
+      let src = el.getAttribute("src");
+      if (!src) {
+        for (const c of el.children || []) {
+          if (c.localName !== "source" || !c.getAttribute("src")) continue;
+          const type = c.getAttribute("type");
+          if (type && !canPlay(type)) continue;
+          src = c.getAttribute("src");
+          break;
+        }
+      }
+      if (!src) return "";
+      src = src.trim();
+      if (/^[a-z][a-z0-9+.-]*:/i.test(src)) return src;
+      try {
+        return new URL(src, globalThis.location?.href).href;
+      } catch {
+        return src;
+      }
+    }
+    function canPlay(type) {
+      const t = String(type).toLowerCase().split(";")[0].trim();
+      return /^(video|audio)\/(mp4|quicktime|x-m4v|mpeg)$|^application\/(vnd\.apple\.mpegurl|x-mpegurl)$|^audio\/mpegurl$/.test(t) ? "maybe" : "";
+    }
+    function settlePlays(s, err) {
+      const plays = s.plays.splice(0);
+      for (const [ok, fail2] of plays) {
+        if (err) fail2(err);
+        else ok();
+      }
+    }
+    function fail(el, code, message) {
+      const s = st(el);
+      s.error = new MediaError(code, message);
+      s.network = NETWORK_NO_SOURCE;
+      s.advancing = false;
+      settlePlays(s, domError("NotSupportedError", message || ERR[code]));
+      fire(el, "error");
+    }
+    function replay(el, id) {
+      const s = st(el);
+      const muted = s.muted ?? el.hasAttribute("muted");
+      host2.media(id, "muted", muted ? 1 : 0);
+      host2.media(id, "volume", s.volume);
+      host2.media(id, "rate", s.rate);
+      host2.media(id, "loop", el.hasAttribute("loop") ? 1 : 0);
+      if (s.time > 0 || s.seekWanted) host2.media(id, "seek", s.time);
+      s.seekWanted = false;
+      if (!s.paused) host2.media(id, "play", 0);
+    }
+    function attach(el) {
+      const s = st(el);
+      if (!s.src || s.error || !supported2 || !host2.media) return;
+      const r = renderer2();
+      if (!r) return;
+      const id = r.idOf(el, "el");
+      if (host2.media(id, "src", s.src) === 1) replay(el, id);
+    }
+    function load(el, url) {
+      const s = st(el);
+      const playWanted = s.plays.length > 0;
+      const keep = { muted: s.muted, volume: s.volume, rate: s.rate, defaultRate: s.defaultRate, plays: s.plays };
+      Object.assign(s, fresh(), keep, { src: url, paused: !playWanted });
+      if (!url) {
+        if (supported2 && host2.media) op(el, "src", "");
+        return;
+      }
+      s.network = NETWORK_LOADING;
+      fire(el, "loadstart");
+      if (!supported2 || !host2.media) return fail(el, 4, "this platform has no native video player");
+      if (!PLAYABLE.test(url)) return fail(el, 4, `can't play ${url}: an http(s): or file: URL is needed`);
+      if (idOf(el) !== null) attach(el);
+    }
+    const proto = Object.getPrototypeOf(document2.createElement("video"));
+    const bool = (name) => ({ get() {
+      return this.hasAttribute(name);
+    }, set(v) {
+      if (v) this.setAttribute(name, "");
+      else this.removeAttribute(name);
+    }, configurable: true });
+    const reflect = (name) => ({ get() {
+      return this.getAttribute(name) || "";
+    }, set(v) {
+      this.setAttribute(name, String(v));
+    }, configurable: true });
+    const readonly = (get) => ({ get, configurable: true });
+    for (const [k, v] of Object.entries({ HAVE_NOTHING, HAVE_METADATA, HAVE_CURRENT_DATA: 2, HAVE_FUTURE_DATA: 3, HAVE_ENOUGH_DATA, NETWORK_EMPTY, NETWORK_IDLE, NETWORK_LOADING, NETWORK_NO_SOURCE })) {
+      Object.defineProperty(proto, k, { value: v, configurable: true });
+    }
+    Object.defineProperties(proto, {
+      src: {
+        get() {
+          const a = this.getAttribute("src");
+          return a ? srcOf(this) : "";
+        },
+        set(v) {
+          this.setAttribute("src", String(v));
+          const url = srcOf(this);
+          if (url !== st(this).src) load(this, url);
+        },
+        configurable: true
+      },
+      currentSrc: readonly(function() {
+        return st(this).src;
+      }),
+      poster: reflect("poster"),
+      preload: reflect("preload"),
+      crossOrigin: reflect("crossorigin"),
+      autoplay: bool("autoplay"),
+      controls: bool("controls"),
+      playsInline: bool("playsinline"),
+      defaultMuted: bool("muted"),
+      loop: {
+        get() {
+          return this.hasAttribute("loop");
+        },
+        set(v) {
+          if (v) this.setAttribute("loop", "");
+          else this.removeAttribute("loop");
+          op(this, "loop", v ? 1 : 0);
+        },
+        configurable: true
+      },
+      paused: readonly(function() {
+        return st(this).paused;
+      }),
+      ended: readonly(function() {
+        return st(this).ended;
+      }),
+      seeking: readonly(function() {
+        return st(this).seeking;
+      }),
+      readyState: readonly(function() {
+        return st(this).ready;
+      }),
+      networkState: readonly(function() {
+        return st(this).network;
+      }),
+      error: readonly(function() {
+        return st(this).error;
+      }),
+      duration: readonly(function() {
+        return st(this).duration;
+      }),
+      videoWidth: readonly(function() {
+        return st(this).vw;
+      }),
+      videoHeight: readonly(function() {
+        return st(this).vh;
+      }),
+      currentTime: {
+        get() {
+          const s = st(this);
+          if (s.paused || !s.advancing || s.seeking) return s.time;
+          const r = renderer2();
+          const t = r && supported2 && host2.media ? host2.media(r.idOf(this, "el"), "time", 0) : void 0;
+          if (typeof t === "number" && Number.isFinite(t)) return t;
+          const run = s.time + (now() - s.at) / 1e3 * s.rate;
+          return Number.isFinite(s.duration) ? Math.min(run, s.duration) : run;
+        },
+        set(v) {
+          const t = +v;
+          if (!Number.isFinite(t)) throw new TypeError("currentTime must be a finite number");
+          const s = st(this);
+          s.time = Math.max(0, Number.isFinite(s.duration) ? Math.min(t, s.duration) : t);
+          s.at = now();
+          s.ended = false;
+          if (s.ready === HAVE_NOTHING) {
+            s.seekWanted = true;
+            return;
+          }
+          s.seeking = true;
+          s.advancing = false;
+          fire(this, "seeking");
+          if (op(this, "seek", s.time) === void 0) s.seekWanted = true;
+        },
+        configurable: true
+      },
+      muted: {
+        get() {
+          const s = st(this);
+          return s.muted ?? this.hasAttribute("muted");
+        },
+        set(v) {
+          const s = st(this), m = !!v;
+          if (m === (s.muted ?? this.hasAttribute("muted"))) {
+            s.muted = m;
+            return;
+          }
+          s.muted = m;
+          op(this, "muted", m ? 1 : 0);
+          fire(this, "volumechange");
+        },
+        configurable: true
+      },
+      volume: {
+        get() {
+          return st(this).volume;
+        },
+        set(v) {
+          const x = +v;
+          if (!(x >= 0 && x <= 1)) throw domError("IndexSizeError", "volume must be between 0 and 1");
+          const s = st(this);
+          if (x === s.volume) return;
+          s.volume = x;
+          op(this, "volume", x);
+          fire(this, "volumechange");
+        },
+        configurable: true
+      },
+      playbackRate: {
+        get() {
+          return st(this).rate;
+        },
+        set(v) {
+          const x = +v;
+          if (!Number.isFinite(x)) throw new TypeError("playbackRate must be a finite number");
+          const s = st(this);
+          if (x === s.rate) return;
+          if (!s.paused && s.advancing) {
+            s.time = this.currentTime;
+            s.at = now();
+          }
+          s.rate = x;
+          op(this, "rate", x);
+          fire(this, "ratechange");
+        },
+        configurable: true
+      },
+      defaultPlaybackRate: {
+        get() {
+          return st(this).defaultRate;
+        },
+        set(v) {
+          const x = +v;
+          if (Number.isFinite(x) && x !== st(this).defaultRate) {
+            st(this).defaultRate = x;
+            fire(this, "ratechange");
+          }
+        },
+        configurable: true
+      },
+      buffered: readonly(function() {
+        const s = st(this);
+        return ranges(0, s.ready >= HAVE_METADATA ? Math.min(s.time, s.duration) : NaN);
+      }),
+      seekable: readonly(function() {
+        const s = st(this);
+        return ranges(0, s.ready >= HAVE_METADATA ? s.duration : NaN);
+      }),
+      played: readonly(function() {
+        return ranges(0, st(this).time);
+      })
+    });
+    Object.assign(proto, {
+      play() {
+        const s = st(this);
+        if (!supported2 || !host2.media) return Promise.reject(domError("NotSupportedError", "this platform has no native video player"));
+        if (s.error) return Promise.reject(domError("NotSupportedError", s.error.message || ERR[s.error.code]));
+        if (!s.src) {
+          const url = srcOf(this);
+          if (url) load(this, url);
+        }
+        if (s.error) return Promise.reject(domError("NotSupportedError", s.error.message || ERR[s.error.code]));
+        if (s.ended) {
+          s.ended = false;
+          this.currentTime = 0;
+        }
+        const p = new Promise((ok, no) => s.plays.push([ok, no]));
+        if (s.paused) {
+          s.paused = false;
+          s.at = now();
+          fire(this, "play");
+        }
+        op(this, "play", 0);
+        if (s.ready >= 3) settlePlays(s);
+        return p;
+      },
+      pause() {
+        const s = st(this);
+        if (s.paused) return;
+        const r = renderer2();
+        const t = r && supported2 && host2.media ? host2.media(r.idOf(this, "el"), "time", 0) : void 0;
+        if (typeof t === "number" && Number.isFinite(t) && !s.seeking) s.time = t;
+        s.paused = true;
+        s.advancing = false;
+        settlePlays(s, domError("AbortError", "pause() was called"));
+        op(this, "pause", 0);
+        fire(this, "timeupdate", "pause");
+      },
+      load() {
+        const url = srcOf(this);
+        load(this, "");
+        load(this, url);
+      },
+      canPlayType(type) {
+        return canPlay(type);
+      },
+      fastSeek(t) {
+        this.currentTime = t;
+      }
+    });
+    return {
+      // After each render: the video elements it made or made again get
+      // their URL (a new one loads) and, on a fresh player, their state.
+      afterRender(els) {
+        for (const el of els) {
+          if (!el.isConnected) continue;
+          const s = st(el);
+          const url = srcOf(el);
+          if (url !== s.src) load(el, url);
+          else attach(el);
+        }
+      },
+      // Size for layout: the video's own, once known.
+      size(el) {
+        const s = states.get(el);
+        return s && s.vw > 0 && s.vh > 0 ? [s.vw, s.vh] : null;
+      },
+      // The backend's events for the element: [[name, time, ...], ...].
+      event(el, list) {
+        if (!Array.isArray(list)) return;
+        const s = st(el);
+        const num3 = (v) => v === null ? NaN : v === "Infinity" ? Infinity : +v;
+        for (const e of list) {
+          if (!Array.isArray(e)) continue;
+          const [name, time] = e;
+          if (Number.isFinite(time) && !(s.seeking && name !== "seeked")) {
+            s.time = time;
+            s.at = now();
+          }
+          switch (name) {
+            case "meta": {
+              s.duration = num3(e[2]);
+              const resized = e[3] !== s.vw || e[4] !== s.vh;
+              s.vw = e[3] | 0;
+              s.vh = e[4] | 0;
+              s.ready = HAVE_ENOUGH_DATA;
+              s.network = NETWORK_IDLE;
+              fire(el, "durationchange", "loadedmetadata", "loadeddata", "canplay", "canplaythrough");
+              if (resized) {
+                fire(el, "resize");
+                renderer2()?.mark(el, 1);
+              }
+              if (!s.paused) settlePlays(s);
+              else if (el.hasAttribute("autoplay")) el.play().catch(() => {
+              });
+              break;
+            }
+            case "dur":
+              s.duration = num3(e[2]);
+              fire(el, "durationchange");
+              break;
+            case "size":
+              s.vw = e[2] | 0;
+              s.vh = e[3] | 0;
+              fire(el, "resize");
+              renderer2()?.mark(el, 1);
+              break;
+            case "time":
+              fire(el, "timeupdate");
+              break;
+            case "playing":
+              if (s.paused) break;
+              s.advancing = true;
+              settlePlays(s);
+              fire(el, "playing");
+              break;
+            case "waiting":
+              s.advancing = false;
+              fire(el, "waiting");
+              break;
+            case "seeked":
+              s.seeking = false;
+              fire(el, "timeupdate", "seeked");
+              break;
+            case "ended":
+              s.ended = true;
+              s.advancing = false;
+              if (Number.isFinite(s.duration)) s.time = s.duration;
+              if (!s.paused) {
+                s.paused = true;
+                fire(el, "timeupdate", "pause");
+              }
+              fire(el, "ended");
+              break;
+            case "error":
+              fail(el, e[2] | 0 || 4, String(e[3] ?? ""));
+              break;
+          }
+        }
+      }
+    };
+  }
+
   // ../../core/bridge_api.js
   function orielApi({ invoke: invoke2, listeners, pendingEvents, platform: platform2, features: features2, label }) {
     const rectOf2 = (r) => ({ x: +r.x || 0, y: +r.y || 0, width: +r.width || 0, height: +r.height || 0 });
@@ -21567,7 +22065,7 @@ ${a.stack || ""}`;
   var ORIGIN = "app://localhost";
   var startUrl = String(host.url || "");
   var entryOf = (href, state) => {
-    const u = new URL(href, ORIGIN + "/index.html");
+    const u = new URL2(href, ORIGIN + "/index.html");
     return { pathname: u.pathname, search: u.search, hash: u.hash === "#" ? "" : u.hash, state };
   };
   var sessionEntries = [entryOf(startUrl.replace(/^\/+/, ""), null)];
@@ -21590,7 +22088,7 @@ ${a.stack || ""}`;
     return JSON.parse(JSON.stringify(state));
   };
   var sameOrigin = (url) => {
-    const u = new URL(String(url), location.href);
+    const u = new URL2(String(url), location.href);
     if (u.origin !== ORIGIN) throw typeof DOMException === "function" ? new DOMException(`Can't change the URL to ${u.href}`, "SecurityError") : new Error("SecurityError");
     return u.href;
   };
@@ -22076,6 +22574,15 @@ ${a.stack || ""}`;
   viewport.forced = forcedColorsOf(platform.forcedColors);
   setFocusRingOS(platform.os, (kind) => host.focusRing(kind, platform.accent));
   setNativeControls(platform.controls);
+  var media = installMedia({
+    document,
+    host,
+    renderer: () => renderer,
+    trusted,
+    internalWeak: internalWeak4,
+    Event,
+    supported: Array.isArray(platform.controls) && platform.controls.includes("video") && typeof host.media === "function"
+  });
   var language = typeof platform.locale === "string" && /^[a-z]{2,3}(-[A-Za-z0-9]+)*$/.test(platform.locale) ? platform.locale : "en-US";
   installIntl(g, language);
   g.navigator = { userAgent: `Oriel native (${platform.os || "unknown"})`, platform: platform.os || "", language, languages: [language], clipboard: void 0, maxTouchPoints: viewport.coarse ? 5 : 0 };
@@ -22122,7 +22629,7 @@ ${a.stack || ""}`;
       renderer?.render();
       const names = {};
       if (renderer) for (const el of document.querySelectorAll("[id]")) names[renderer.idOf(el, "el")] = el.id;
-      const { element, variant, media, when, hollow = [] } = options instanceof Element ? { element: options } : options;
+      const { element, variant, media: media2, when, hollow = [] } = options instanceof Element ? { element: options } : options;
       const root = element && renderer ? renderer.idOf(element, "el") : null;
       const hollowIds = renderer ? hollow.map((el) => renderer.idOf(el, "el")) : [];
       return invoke("__oriel:export", {
@@ -22131,7 +22638,7 @@ ${a.stack || ""}`;
         root,
         hollow: hollowIds,
         variant: variant ?? null,
-        media: media ?? null,
+        media: media2 ?? null,
         when: when ?? null,
         viewport: { width: viewport.width, height: viewport.height, dark: !!viewport.dark }
       });
@@ -22972,9 +23479,15 @@ ${a.stack || ""}`;
         const b1 = P && P();
         renderer = new Renderer(document, engine, host);
         a11y = new A11y(renderer, host, document);
+        renderer.mediaSize = (el) => media.size(el);
         renderer.afterRender = () => {
           focusFixup();
           a11y.update();
+          if (renderer.mediaEls?.size) {
+            const els = [...renderer.mediaEls];
+            renderer.mediaEls.clear();
+            media.afterRender(els);
+          }
         };
         renderer.syncSheets = () => engine.syncSheets(pageSheets(false), null);
         renderer.stateEls = () => {
@@ -23052,6 +23565,12 @@ ${a.stack || ""}`;
           }
           // An edit a native field is about to make: data [inputType, data].
           // True when the page prevented it (the field doesn't make it).
+          // A <video>'s player changed (media.zig, Tracker): data its
+          // events, [[name, time, ...], ...]; media.js updates the element.
+          case "media": {
+            if (el) media.event(el, data);
+            return false;
+          }
           case "beforeinput": {
             if (!el || !Array.isArray(data)) return false;
             const ev = inputEvent("beforeinput", data[0], data[1], true);

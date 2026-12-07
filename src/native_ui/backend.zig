@@ -1,5 +1,6 @@
 //! Shared platform contract for the JavaScript and Zig UI engines.
 const tree_mod = @import("tree.zig");
+const media = @import("media.zig");
 const std = @import("std");
 const Node = tree_mod.Node;
 pub fn Backend(comptime Engine: type) type {
@@ -24,6 +25,16 @@ pub fn Backend(comptime Engine: type) type {
         /// Optional: select that range of a text field (host.setSelection, for
         /// el.setSelectionRange and select()).
         set_selection: ?*const fn (ctx: *anyopaque, node: *Node, start: u32, end: u32) void = null,
+        /// Optional: drive a <video> node's player (host.media; media.zig):
+        /// `op` with its number (`value`) or URL (`text`, for .src). The
+        /// backend makes the node's player on its first call and samples it
+        /// from then on, sending `Engine.event(id, "media", ...)` from its own
+        /// loop, never from inside this call. `out`: for .time the position,
+        /// for .src 1 when the player was made or its URL changed (it
+        /// loads afresh: the page sends its state again), else 0. False: no player for this node (not a video node, or
+        /// the platform has none). Backends that have it list "video" in
+        /// their platform JSON's `controls`.
+        media: ?*const fn (ctx: *anyopaque, node: *Node, op: media.Op, value: f64, text: []const u8, out: *f64) bool = null,
         /// A node's props changed (optional: backends that mirror them).
         props: ?*const fn (ctx: *anyopaque, node: *Node, props: std.json.Value) void = null,
         /// Optional: an accessibility entry changed or went (Tree.ax, the "a"

@@ -13,6 +13,8 @@ const damage_mod = @import("damage.zig");
 const text_measure_cache = @import("text_measure_cache.zig");
 const tree_mod = @import("tree.zig");
 const drop_mod = @import("drop.zig");
+const media = @import("media.zig");
+const gst = @import("gst_player.zig");
 const Engine = engine_mod.Engine;
 const Node = tree_mod.Node;
 const Rect = tree_mod.Rect;
@@ -364,6 +366,13 @@ pub const Surface = struct {
     /// Where each field's widget shows (clipField): the part of its box in
     /// view and not drawn over, and the box.
     field_rects: std.AutoHashMap(i64, FieldRect),
+    /// <video> players by node (media.zig), made by the page's first
+    /// host.media call for one; placed like fields (syncVideos).
+    videos: std.AutoHashMapUnmanaged(i64, *Video) = .empty,
+    /// Samples the players (onVideoTick): every media.sample_ms while
+    /// there are any, and once soon after an operation.
+    video_timer: c_uint = 0,
+    video_kick: c_uint = 0,
     /// Decoded <img> pictures, one per image node (a clipboard preview is a
     /// new data: URI each time: keyed by node, replaced when its src changes).
     images: std.AutoHashMap(i64, Image),
@@ -528,6 +537,7 @@ pub const Surface = struct {
             .add_timer = addTimer,
             .invoke = invoke,
             .focus = focus,
+            .media = mediaOp,
             .props = propsChanged,
             .text = textChanged,
             .deinit = releaseTextMeasurements,
@@ -620,6 +630,10 @@ pub const Surface = struct {
         s.focus_id = 0;
         if (s.settle_id != 0) _ = g_source_remove(s.settle_id);
         s.settle_id = 0;
+        if (s.video_timer != 0) _ = g_source_remove(s.video_timer);
+        s.video_timer = 0;
+        if (s.video_kick != 0) _ = g_source_remove(s.video_kick);
+        s.video_kick = 0;
         s.focus_events.deinit(s.gpa);
         s.warm.deinit(s.gpa);
         s.keys_down.deinit(s.gpa);
@@ -647,6 +661,10 @@ pub const Surface = struct {
         var rest = s.fields.valueIterator();
         while (rest.next()) |w| gtk_overlay_remove_overlay(s.overlay, clipOf(w.*));
         s.fields.deinit();
+        // (`removed` dropped every player with its node.)
+        var vids = s.videos.valueIterator();
+        while (vids.next()) |v| dropVideo(s, v.*);
+        s.videos.deinit(s.gpa);
         s.field_rects.deinit();
         var imgs = s.images.valueIterator();
         while (imgs.next()) |img| img.deinit();
@@ -809,7 +827,8 @@ fn withLook(gpa: std.mem.Allocator, platform_json: [:0]const u8, w: *Widget) ?[:
     var sep: []const u8 = if (std.mem.trimEnd(u8, body, " \n").len > 1) "," else "";
     out.writer.writeAll(body) catch return null;
     // The controls hosted as native widgets (docs/design/native-controls-a11y-design.md).
-    out.writer.print("{s}\"controls\":[\"check\",\"button\"]", .{sep}) catch return null;
+    // "video": <video> plays in a GtkPicture over the page (syncVideos).
+    out.writer.print("{s}\"controls\":[\"check\",\"button\",\"video\"]", .{sep}) catch return null;
     sep = ",";
     // The user's language (navigator.language, Intl's default).
     var locale_buf: [32]u8 = undefined;
@@ -1197,6 +1216,7 @@ fn removed(ctx: *anyopaque, node: *Node) void {
         if (g_object_get_data(kv.value, "oriel-date-popover")) |p| gtk_widget_unparent(widgetOf(p));
         gtk_overlay_remove_overlay(s.overlay, clipOf(kv.value));
     }
+    if (s.videos.fetchRemove(node.id)) |kv| dropVideo(s, kv.value);
     _ = s.field_rects.remove(node.id);
     if (s.images.fetchRemove(node.id)) |kv| kv.value.deinit();
     if (s.canvases.fetchRemove(node.id)) |kv| cairo_surface_destroy(kv.value.surf);
@@ -1225,6 +1245,7 @@ fn laidOut(ctx: *anyopaque) void {
     }
     s.node_count = count;
     syncFields(s);
+    syncVideos(s);
     gtk_widget_queue_draw(s.area);
     gtk_widget_queue_allocate(s.overlay);
 }
@@ -1442,6 +1463,282 @@ fn syncFields(s: *Surface) void {
         css_changed = true;
     }
     if (css_changed) updateCss(s);
+}
+
+// ---------------------------------------------------------------------------
+// <video>: GStreamer's playbin (gst_player.zig: http(s), HLS, files) whose
+// frames a GtkPicture shows over the page, in a clip like a field's
+// (clipField). The page drives it through host.media (mediaOp); onVideoTick
+// samples it and sends what changed (media.Tracker); the picture's tick
+// callback shows each new frame (onVideoFrame).
+
+extern fn gtk_picture_new() *Widget;
+extern fn gtk_picture_set_paintable(picture: *Widget, paintable: ?*anyopaque) void;
+extern fn gtk_picture_set_content_fit(picture: *Widget, fit: c_int) void;
+extern fn gtk_widget_set_can_target(w: *Widget, can: c_int) void;
+extern fn g_get_monotonic_time() i64;
+
+const Video = struct {
+    player: ?*gst.Player = null,
+    url: ?[:0]u8 = null,
+    picture: *Widget,
+    /// What the clip holds: a GtkGraphicsOffload around the picture
+    /// (GTK 4.14+: frames go to the compositor as they are), else it.
+    view: *Widget,
+    clip: *Widget,
+    tick_id: c_uint = 0,
+    tracker: media.Tracker = .{},
+    muted: bool = false,
+    volume: f64 = 1,
+    rate: f64 = 1,
+    loop: bool = false,
+    fit: c_int = -1,
+    /// Opening the URL failed (no GStreamer, no playbin): said once.
+    open_error: ?[]const u8 = null,
+};
+
+fn nowMs() i64 {
+    return @divTrunc(g_get_monotonic_time(), 1000);
+}
+
+/// A player for `n`, in its clip over the page (hidden until syncVideos
+/// places it).
+fn makeVideo(s: *Surface, n: *Node) !*Video {
+    const key = std.math.cast(usize, n.id) orelse return error.BadNode;
+    try s.videos.ensureUnusedCapacity(s.gpa, 1);
+    const v = try s.gpa.create(Video);
+    const picture = gtk_picture_new();
+    var view = picture;
+    if (std.c.dlsym(null, "gtk_graphics_offload_new")) |sym| {
+        const new: *const fn (*Widget) callconv(.c) *Widget = @ptrCast(@alignCast(sym));
+        view = new(picture);
+    }
+    g_object_set_data(@ptrCast(view), "oriel-node", @ptrFromInt(key));
+    const clip = clipField(s, view, key);
+    // Clicks go through to the page (its element's handlers).
+    gtk_widget_set_can_target(clip, 0);
+    gtk_widget_set_visible(clip, 0);
+    gtk_overlay_add_overlay(s.overlay, clip);
+    v.* = .{ .picture = picture, .view = view, .clip = clip };
+    v.tick_id = gtk_widget_add_tick_callback(picture, onVideoFrame, v, null);
+    s.videos.putAssumeCapacity(n.id, v);
+    return v;
+}
+
+fn closePlayer(s: *Surface, v: *Video) void {
+    const p = v.player orelse return;
+    v.player = null;
+    gtk_picture_set_paintable(v.picture, null);
+    p.close(s.gpa);
+}
+
+fn dropVideo(s: *Surface, v: *Video) void {
+    if (v.tick_id != 0) gtk_widget_remove_tick_callback(v.picture, v.tick_id);
+    closePlayer(s, v);
+    if (v.url) |u| s.gpa.free(u);
+    gtk_overlay_remove_overlay(s.overlay, v.clip);
+    s.gpa.destroy(v);
+}
+
+/// A new URL ("" none): true when the player loads afresh.
+fn loadVideo(s: *Surface, v: *Video, url: []const u8) bool {
+    if (v.url) |old| if (std.mem.eql(u8, old, url)) return false;
+    const z = s.gpa.dupeZ(u8, url) catch return false;
+    closePlayer(s, v);
+    if (v.url) |old| s.gpa.free(old);
+    v.url = z;
+    v.tracker.reset();
+    v.open_error = null;
+    if (url.len == 0) return true;
+    const p = gst.Player.open(s.gpa, z) catch |err| {
+        v.open_error = switch (err) {
+            error.NoGStreamer => "GStreamer (libgstreamer-1.0) is not installed",
+            error.NoElement => "GStreamer has no playbin or appsink (gst-plugins-base)",
+            error.OutOfMemory => "out of memory",
+        };
+        return true;
+    };
+    p.loop = v.loop;
+    p.setMuted(v.muted);
+    p.setVolume(v.volume);
+    if (v.rate != 1) p.setRate(v.rate);
+    v.player = p;
+    return true;
+}
+
+fn mediaOp(ctx: *anyopaque, node: *Node, op: media.Op, value: f64, text: []const u8, out: *f64) bool {
+    const s = surfaceOf(ctx);
+    const v = s.videos.get(node.id) orelse makeVideo(s, node) catch return false;
+    const now = nowMs();
+    switch (op) {
+        .src => out.* = if (loadVideo(s, v, text)) 1 else 0,
+        .play => {
+            v.tracker.play(now);
+            if (v.player) |p| p.play();
+        },
+        .pause => {
+            v.tracker.pause();
+            if (v.player) |p| p.pause();
+        },
+        .seek => {
+            v.tracker.seek(@max(0, value), now);
+            if (v.player) |p| p.seekTo(value);
+        },
+        .muted => {
+            v.muted = value != 0;
+            if (v.player) |p| p.setMuted(v.muted);
+        },
+        .volume => {
+            v.volume = std.math.clamp(value, 0, 1);
+            if (v.player) |p| p.setVolume(v.volume);
+        },
+        .rate => {
+            v.rate = value;
+            if (v.player) |p| p.setRate(value);
+        },
+        .loop => {
+            v.loop = value != 0;
+            if (v.player) |p| p.loop = v.loop;
+        },
+        // A read: nothing changes (the page reads it from its timeupdate
+        // handlers: sampling again would make more of them).
+        .time => {
+            out.* = if (v.player) |p| p.position() else 0;
+            return true;
+        },
+    }
+    // (An unchanged URL changes nothing either: sent again on re-renders.)
+    if (op != .src or out.* == 1) kickVideos(s);
+    return true;
+}
+
+/// Sample the players soon (after an operation: its events come quickly),
+/// and keep sampling while there are any.
+fn kickVideos(s: *Surface) void {
+    if (s.video_kick == 0) s.video_kick = g_timeout_add(16, onVideoKick, @ptrFromInt(s.token));
+    if (s.video_timer == 0) s.video_timer = g_timeout_add(media.sample_ms, onVideoTick, @ptrFromInt(s.token));
+}
+
+fn onVideoKick(data: ?*anyopaque) callconv(.c) c_int {
+    const s = surfaces.get(@intFromPtr(data)) orelse return 0;
+    s.video_kick = 0;
+    sampleVideos(s.token);
+    return 0;
+}
+
+fn onVideoTick(data: ?*anyopaque) callconv(.c) c_int {
+    const s = surfaces.get(@intFromPtr(data)) orelse return 0;
+    if (s.videos.count() == 0) {
+        s.video_timer = 0;
+        return 0;
+    }
+    sampleVideos(s.token);
+    return 1;
+}
+
+/// Each player's sample, its events sent to the page. The page's handlers
+/// may remove players or close the window: looked up again each time.
+fn sampleVideos(token: u64) void {
+    var ids: [64]i64 = undefined;
+    var count: usize = 0;
+    {
+        const s = surfaces.get(token) orelse return;
+        var it = s.videos.keyIterator();
+        while (it.next()) |k| {
+            if (count == ids.len) break;
+            ids[count] = k.*;
+            count += 1;
+        }
+    }
+    for (ids[0..count]) |id| {
+        const s = surfaces.get(token) orelse return;
+        const v = s.videos.get(id) orelse continue;
+        var buf: [1024]u8 = undefined;
+        var w: std.Io.Writer = .fixed(&buf);
+        const any = v.tracker.update(sampleVideo(v), nowMs(), &w) catch false;
+        if (any) _ = s.engine.event(id, "media", w.buffered());
+    }
+}
+
+fn sampleVideo(v: *Video) media.Sample {
+    if (v.open_error) |msg| return .{ .err = .src_not_supported, .message = msg };
+    const p = v.player orelse return .{};
+    p.pump();
+    if (p.failed) return .{ .err = if (p.prepared) .decode else .src_not_supported, .message = p.message() };
+    if (!p.prepared) return .{};
+    const size = p.videoSize();
+    return .{
+        .ready = true,
+        .time = p.position(),
+        .duration = p.duration(),
+        .width = size[0],
+        .height = size[1],
+        .seeking = p.seeking,
+        .ended = p.eos,
+    };
+}
+
+/// A pulled frame, alive while its texture is.
+const FrameHold = struct {
+    frame: gst.Frame,
+    fn free(data: ?*anyopaque) callconv(.c) void {
+        const h: *FrameHold = @ptrCast(@alignCast(data.?));
+        h.frame.release();
+        std.heap.c_allocator.destroy(h);
+    }
+};
+
+/// The picture's frame clock: the player's newest frame, as a texture
+/// over its mapped buffer (no copy here; GTK uploads it).
+fn onVideoFrame(_: *Widget, _: *anyopaque, data: ?*anyopaque) callconv(.c) c_int {
+    const v: *Video = @ptrCast(@alignCast(data.?));
+    const p = v.player orelse return 1;
+    var f = p.frame() orelse return 1;
+    const hold = std.heap.c_allocator.create(FrameHold) catch {
+        f.release();
+        return 1;
+    };
+    hold.* = .{ .frame = f };
+    const bytes = hold.frame.data();
+    const gb = g_bytes_new_with_free_func(bytes.ptr, bytes.len, FrameHold.free, hold);
+    // GDK_MEMORY_B8G8R8A8_PREMULTIPLIED: videoconvert's BGRA, opaque.
+    const texture = gdk_memory_texture_new(@intCast(f.width), @intCast(f.height), 0, gb, @as(usize, f.width) * 4);
+    g_bytes_unref(gb);
+    gtk_picture_set_paintable(v.picture, texture);
+    g_object_unref(texture);
+    return 1; // G_SOURCE_CONTINUE
+}
+
+/// GtkContentFit for CSS object-fit (contain by default).
+fn contentFit(fit: ?[]const u8) c_int {
+    const f = fit orelse return 1;
+    if (std.mem.eql(u8, f, "fill")) return 0;
+    if (std.mem.eql(u8, f, "cover")) return 2;
+    if (std.mem.eql(u8, f, "scale-down") or std.mem.eql(u8, f, "none")) return 3;
+    return 1;
+}
+
+/// Each player at its node's content box, shown where a field would be
+/// (uncovered): inside its scroll container's view, not under a box
+/// painted after it.
+fn syncVideos(s: *Surface) void {
+    var it = s.videos.iterator();
+    while (it.next()) |e| {
+        const v = e.value_ptr.*;
+        const n = s.engine.tree.get(e.key_ptr.*) orelse {
+            gtk_widget_set_visible(v.clip, 0);
+            continue;
+        };
+        const fit = contentFit(n.props.fit);
+        if (fit != v.fit) {
+            v.fit = fit;
+            gtk_picture_set_content_fit(v.picture, fit);
+        }
+        const box = n.content();
+        const vis: ?Rect = if (n.frame.w > 1 and n.frame.h > 1 and n.props.vis != false) uncovered(s, n, box) else null;
+        if (vis) |r| s.field_rects.put(n.id, .{ .vis = r, .box = box }) catch {};
+        gtk_widget_set_visible(v.clip, @intFromBool(vis != null));
+    }
 }
 
 const GTK_ACCESSIBLE_PROPERTY_LABEL: c_int = 4;

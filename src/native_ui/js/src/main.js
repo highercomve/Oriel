@@ -30,6 +30,7 @@ import { installBlob } from "./blob.js";
 import { installDnd } from "./dnd.js";
 import { EASES } from "./transitions.js";
 import { A11y } from "./a11y.js";
+import { installMedia } from "./media.js";
 import { orielApi } from "../../../core/bridge_api.js";
 // The runtime's own weak caches keyed by nodes: marked so their entries
 // don't keep a node's wrapper from being replaced (a page's weak
@@ -1265,6 +1266,11 @@ viewport.forced = forcedColorsOf(platform.forcedColors);
 // The ring in the accent the page last heard (platform.accent, "accent").
 setFocusRingOS(platform.os, (kind) => host.focusRing(kind, platform.accent));
 setNativeControls(platform.controls);
+// <video>'s HTMLMediaElement API over the backend's players (media.js).
+const media = installMedia({
+  document, host, renderer: () => renderer, trusted, internalWeak, Event,
+  supported: Array.isArray(platform.controls) && platform.controls.includes("video") && typeof host.media === "function",
+});
 // The user's language (the backend's platform JSON "locale", "es-CL"), and
 // Intl over it (QuickJS has none: intl.js).
 const language = typeof platform.locale === "string" && /^[a-z]{2,3}(-[A-Za-z0-9]+)*$/.test(platform.locale) ? platform.locale : "en-US";
@@ -2203,7 +2209,13 @@ const oriel = {
       renderer = new Renderer(document, engine, host);
       // The accessibility tree, sent while an assistive technology asks.
       a11y = new A11y(renderer, host, document);
-      renderer.afterRender = () => { focusFixup(); a11y.update(); };
+      renderer.mediaSize = (el) => media.size(el);
+      renderer.afterRender = () => {
+        focusFixup();
+        a11y.update();
+        // Video elements rendered: their players get their URL and state.
+        if (renderer.mediaEls?.size) { const els = [...renderer.mediaEls]; renderer.mediaEls.clear(); media.afterRender(els); }
+      };
       // A <style> or <link> added, removed or changed later (CSS-in-JS,
       // a dev server's styles): read at the next render. Only the boot's
       // sheets go through the process's parsed-sheet cache.
@@ -2280,6 +2292,12 @@ const oriel = {
         }
         // An edit a native field is about to make: data [inputType, data].
         // True when the page prevented it (the field doesn't make it).
+        // A <video>'s player changed (media.zig, Tracker): data its
+        // events, [[name, time, ...], ...]; media.js updates the element.
+        case "media": {
+          if (el) media.event(el, data);
+          return false;
+        }
         case "beforeinput": {
           if (!el || !Array.isArray(data)) return false;
           const ev = inputEvent("beforeinput", data[0], data[1], true);

@@ -71,6 +71,7 @@ extern int oriel_nui_frame(void *opaque, double id, double *out9);
 extern void oriel_nui_focus(void *opaque, double id);
 extern int oriel_nui_selection(void *opaque, double id, double *out);
 extern void oriel_nui_set_selection(void *opaque, double id, double start, double end);
+extern int oriel_nui_media(void *opaque, double id, const char *op, size_t op_len, double value, const char *text, size_t text_len, double *out);
 extern void oriel_nui_scroll_into_view(void *opaque, double id, const char *block, size_t len);
 extern void oriel_nui_scroll_to(void *opaque, double id, double y, double x);
 // interaction.zig, for main.js: keys that scroll, Tab's order, what a click
@@ -644,6 +645,32 @@ static JSValue h_set_selection(JSContext *ctx, JSValueConst this_val, int argc, 
     for (int i = 0; i < 3 && i < argc; i++) JS_ToFloat64(ctx, &v[i], argv[i]);
     oriel_nui_set_selection(opaque_of(ctx), v[0], v[1], v[2]);
     return JS_UNDEFINED;
+}
+
+// host.media(id, op, value): drive a <video> node's player (media.zig);
+// value a number, or the URL for "src". A number: the position for "time",
+// 1 for a "src" that (re)loaded the player, else 0; undefined when the
+// node has no player.
+static JSValue h_media(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    double id = 0, value = 0, out = 0;
+    if (argc > 0) JS_ToFloat64(ctx, &id, argv[0]);
+    size_t op_len = 0, text_len = 0;
+    const char *op = argc > 1 ? JS_ToCStringLen(ctx, &op_len, argv[1]) : NULL;
+    if (!op) return argc > 1 ? JS_EXCEPTION : JS_UNDEFINED;
+    const char *text = NULL;
+    if (argc > 2 && JS_IsString(argv[2])) {
+        text = JS_ToCStringLen(ctx, &text_len, argv[2]);
+        if (!text) { JS_FreeCString(ctx, op); return JS_EXCEPTION; }
+    } else if (argc > 2 && JS_ToFloat64(ctx, &value, argv[2]) < 0) {
+        JS_FreeCString(ctx, op);
+        return JS_EXCEPTION;
+    }
+    int ok = oriel_nui_media(opaque_of(ctx), id, op, op_len, value, text ? text : "", text ? text_len : 0, &out);
+    JS_FreeCString(ctx, op);
+    if (text) JS_FreeCString(ctx, text);
+    if (!ok) return JS_UNDEFINED;
+    return JS_NewFloat64(ctx, out);
 }
 
 static JSValue h_focus(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
@@ -1281,6 +1308,7 @@ void *oqjs_new(void *opaque, const char *platform_json, const char *label, const
     set_fn(ctx, host, "focusRing", h_focus_ring, 2);
     set_fn(ctx, host, "selection", h_selection, 1);
     set_fn(ctx, host, "setSelection", h_set_selection, 3);
+    set_fn(ctx, host, "media", h_media, 3);
     set_fn(ctx, host, "scrollIntoView", h_scroll_into_view, 2);
     set_fn(ctx, host, "scrollTo", h_scroll_to, 3);
     set_fn(ctx, host, "evalScript", h_eval_script, 2);

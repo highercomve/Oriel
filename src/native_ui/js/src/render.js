@@ -27,6 +27,8 @@ html, body, div, section, main, header, footer, nav, article, aside, form, field
 h1, h2, h3, h4, h5, h6, pre, blockquote, figure, figcaption, details, summary, address, hr { display: block; }
 head, script, style, template, title, meta, link, noscript, datalist, option, [hidden] { display: none; }
 li { display: list-item; }
+/* A video's picture fits its box, as in browsers (Chromium's UA sheet). */
+video { object-fit: contain; }
 /* <details>: the summary with its disclosure triangle (the rest of a
    closed one is hidden by style(), whatever the page's CSS says). */
 details > summary { display: list-item; list-style-type: disclosure-closed; list-style-position: inside; }
@@ -1638,6 +1640,38 @@ export class Renderer {
       }
       return this.put(nodes, id, "image", props, [], fixedNode);
     }
+    // <video> with a backend that hosts players (its platform JSON lists
+    // "video" in controls): a video node, the player over its content box
+    // (media.js drives it). Sized as a replaced element: CSS, else the
+    // width/height attributes, else the video's own size once its metadata
+    // came (300x150 before), keeping that ratio when one side is set. Its
+    // children (<source>, <track>, fallback text) are not shown.
+    if (tag === "video" && nativeControls.has("video")) {
+      (this.mediaEls ??= new Set()).add(el);
+      const own = this.mediaSize?.(el);
+      const [nw, nh] = own || [300, 150];
+      for (const [k, a] of [["w", "width"], ["h", "height"]]) {
+        const v = el.getAttribute(a);
+        if (props[k] === undefined && v && /^[\d.]+(px)?$/.test(v.trim())) props[k] = parseFloat(v);
+      }
+      const ratio = nh > 0 ? nw / nh : 2;
+      const stretched = ctx.blockify && /^column/.test(parentCS?.["flex-direction"] || "") &&
+        ["stretch", "normal", undefined].includes(cs["align-self"] && cs["align-self"] !== "auto" ? cs["align-self"] : parentCS?.["align-items"]);
+      if (props.w === undefined && props.h === undefined) {
+        if (stretched) props.ar = ratio;
+        else if (narrowable(props, cs, parentCS)) {
+          const cap = typeof props.maxw === "number" ? Math.min(props.maxw, nw) : nw;
+          props.maxw = cap;
+          props.maxh = cap / ratio;
+          props.ar = ratio;
+        } else { props.w = nw; props.h = nh; }
+      } else if (props.w === undefined || props.h === undefined) props.ar = ratio;
+      props.fs = 0;
+      // object-fit (contain from the UA sheet).
+      props.fit = cs["object-fit"] || "contain";
+      this.putClick(props, el);
+      return this.put(nodes, id, "video", props, [], fixedNode);
+    }
     if (tag === "canvas") {
       // Its program changes without a mutation: sent apart from the props
       // when the backend takes it so (host.canvas, after emit), else made
@@ -2545,7 +2579,8 @@ export class Renderer {
   isInline(el, parentCS, rematch = false) {
     if (SKIP.has(el.localName)) return true;
     if (el.localName === "svg" || el.localName === "input" || el.localName === "textarea" || el.localName === "select" ||
-        el.localName === "button" || el.localName === "img" || el.localName === "canvas") return false;
+        el.localName === "button" || el.localName === "img" || el.localName === "canvas" ||
+        (el.localName === "video" && nativeControls.has("video"))) return false;
     const cs = this.style(el, parentCS, rematch);
     const d = cs.display || "inline";
     if (d !== "inline") return false;

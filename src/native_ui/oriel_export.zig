@@ -117,6 +117,8 @@ fn tagOf(kind: tree.Kind, p: Props, fd_same: bool) Tag {
         .image => .image,
         .icon => .icon,
         .canvas => .canvas,
+        // The Zig UI has no player: its box.
+        .video => .view,
     };
 }
 

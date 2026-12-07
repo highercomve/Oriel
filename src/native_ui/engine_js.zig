@@ -10,6 +10,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const exporter = @import("oriel_export.zig");
 const tree_mod = @import("tree.zig");
+const media = @import("media.zig");
 const prof = @import("prof.zig");
 const web_storage = @import("web_storage.zig");
 /// Files dropped into the page (Engine.drops).
@@ -1587,6 +1588,22 @@ export fn oriel_nui_set_selection(p: *anyopaque, id: f64, start: f64, end: f64) 
         }
     }.u;
     set(e.backend.ctx, n, clamp(start), clamp(end));
+}
+
+/// host.media(id, op, value): a <video> node's player (media.zig). 0 when
+/// the backend has no media hook, the node isn't a video, or the op is
+/// unknown or its value unusable.
+export fn oriel_nui_media(p: *anyopaque, id: f64, op_ptr: [*]const u8, op_len: usize, value: f64, text_ptr: [*]const u8, text_len: usize, out: *f64) c_int {
+    const e = engineOf(p);
+    const hook = e.backend.media orelse return 0;
+    const op = std.meta.stringToEnum(media.Op, op_ptr[0..op_len]) orelse return 0;
+    const n = e.tree.get(Tree.idOf(id)) orelse return 0;
+    if (n.kind != .video) return 0;
+    const text = text_ptr[0..text_len];
+    if (op == .src and text.len > 0 and !media.validUrl(text)) return 0;
+    if (op != .src and op != .play and op != .pause and op != .time and !std.math.isFinite(value)) return 0;
+    out.* = 0;
+    return @intFromBool(hook(e.backend.ctx, n, op, value, text, out));
 }
 
 export fn oriel_nui_focus(p: *anyopaque, id: f64) void {

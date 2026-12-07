@@ -390,6 +390,7 @@ test {
         _ = @import("native_ui/tree.zig");
         _ = @import("native_ui/engine_core.zig");
         _ = @import("native_ui/drop.zig");
+        _ = @import("native_ui/media.zig");
         if (@import("builtin").os.tag == .linux and !@import("builtin").abi.isAndroid()) _ = @import("native_ui/gtk.zig");
     }
     if (options.clipboard) std.testing.refAllDecls(clipboard);
