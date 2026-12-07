@@ -60,6 +60,9 @@ pub const Surface = struct {
     /// are any), and a sooner one after an operation.
     video_timer: bool = false,
     video_kick: bool = false,
+    /// A player was made since the last syncVideos (from a call that may
+    /// lay nothing out): placed at the next sample.
+    video_unplaced: bool = false,
     hovered: i64 = 0,
     updating: bool = false,
     dark: bool = false,
@@ -978,6 +981,7 @@ fn makeVideo(s: *Surface, n: *Node) !*Video {
     };
     v.* = .{ .holder = holder, .inner = inner, .layer = layer };
     s.videos.putAssumeCapacity(n.id, v);
+    s.video_unplaced = true;
     return v;
 }
 
@@ -1135,6 +1139,7 @@ fn queueVideoSample(s: *Surface, ms: u32) void {
 fn onVideoKick(p: ?*anyopaque) callconv(.c) void {
     const s = surfaces.get(@intFromPtr(p)) orelse return;
     s.video_kick = false;
+    if (s.video_unplaced) syncVideos(s);
     sampleVideos(s.token);
 }
 
@@ -1220,6 +1225,7 @@ fn gravityOf(fit: ?[]const u8) u8 {
 /// Each player's view at its node's content box, its holder cut to what
 /// the page shows of it.
 fn syncVideos(s: *Surface) void {
+    s.video_unplaced = false;
     var it = s.videos.iterator();
     while (it.next()) |e| {
         const v = e.value_ptr.*;

@@ -162,6 +162,7 @@ with no restyling or flattening.
 | `img` | An image: `data:` URIs and app assets (PNG, JPEG and the formats the platform decodes), SVG files as vector icons; `object-fit`, `width`/`height` attributes |
 | `svg` | Inline SVG as vector shapes, with `<use href="#id">`, its own `<style>`, presentation attributes, `fill`, `stroke` and their opacity |
 | `canvas` | A 2d context ([Canvas]($link.ref('canvas'))) |
+| `video` | A platform player at the element's box on Linux, Windows and macOS ([Video]($link.ref('video'))); a box elsewhere |
 | `style`, `link rel=stylesheet` | Style sheets, at boot and whenever the page adds, edits, disables or removes one |
 | `script` | Classic and module scripts, in document order; inline handlers (`onclick="…"`) when the CSP allows them |
 | `template` | Not shown; its `content` works |
@@ -398,6 +399,64 @@ scale. Other context types return `null`.
   An SVG drawn as an image sees a light color scheme, as a browser's does;
   an inline one follows the page.
 
+## [Video]($heading.id('video'))
+
+On Linux, Windows and macOS a `<video>` plays in the platform's player,
+placed at the element's content box: http(s) and `file://` URLs, MP4 and
+HLS (`.m3u8`) streams. There are no built-in controls: the page draws its
+own (the `controls` attribute is ignored).
+
+| Platform | Player | Notes |
+|---|---|---|
+| Linux | GStreamer's `playbin`, frames shown in a `GtkPicture` | `libgstreamer-1.0` is loaded when the first video plays; it plays what the installed plugins decode (`gst-plugins-good` for http and MP4, `gst-plugins-bad` for HLS, `gst-libav` for H.264 and most codecs) |
+| Windows | Media Foundation's `IMFMediaEngine` in a child window | HLS where the system's Media Foundation has its HLS source; a Windows "N" edition needs the Media Feature Pack (else an `error` event) |
+| macOS | `AVPlayer` with an `AVPlayerLayer` | MP4, HLS and what AVFoundation plays |
+| Android, iOS | — | Laid out as a box, not played: `play()` rejects with `NotSupportedError` |
+
+The element is a replaced box: its CSS size, else its `width`/`height`
+attributes, else the video's own size once its metadata came (300 × 150
+before), keeping the video's ratio when one side is set. `object-fit`
+(`contain` by default, `cover`, `fill`) places the picture in it. Its
+children (`<source>`, `<track>`, fallback text) aren't shown; the first
+`<source src>` whose `type` it can play is used when there is no `src`.
+Clicks on the video go to the element (a click handler that toggles play
+works).
+
+**API** (an `HTMLMediaElement` subset on `<video>`):
+
+| Member | |
+|---|---|
+| `src`, `currentSrc`, `load()`, `canPlayType()` | Setting `src` (the property or the attribute) loads it; a URL that isn't http(s) or `file://` fails with error code 4 |
+| `play()`, `pause()` | `play()` returns a promise, resolved when it plays (rejected by `pause()`, an error or a platform without a player) |
+| `paused`, `ended`, `seeking`, `readyState`, `networkState`, `error` (`code`, `message`) | |
+| `currentTime` | Read: the player's position (exact while playing and after `pause()`); set: seek (`seeking`, then `seeked`) |
+| `duration`, `videoWidth`, `videoHeight` | `NaN` and 0 until `loadedmetadata`; `Infinity` for a live stream |
+| `muted`, `volume`, `playbackRate`, `loop`, `autoplay`, `defaultMuted` | `playbackRate` 1/16 to 16 |
+| `buffered`, `seekable`, `played` | One range at most |
+
+**Events**: `loadstart`, `durationchange`, `loadedmetadata`, `loadeddata`,
+`canplay`, `canplaythrough`, `play`, `playing`, `waiting`, `timeupdate`
+(about four a second while playing, and on seeks and pauses), `pause`,
+`seeking`, `seeked`, `ended` (after `pause`), `error`, `volumechange`,
+`ratechange`, `resize`.
+
+**Limits.**
+
+- The player is a platform view over the page, like the fields: anything
+  the page draws over the video (a menu, a dialog, a tooltip) is hidden
+  under it where they overlap. A box with a background painted after the
+  video cuts the video's view to the largest part it leaves (a sticky
+  header over a scrolled video), but a page that overlaps a playing video
+  with a menu or dialog should hide or pause the video while it's open.
+  `border-radius`, `transform`, `opacity` and `filter` don't apply to the
+  picture.
+- No `poster` (the box shows its background until the first frame), text
+  tracks, `requestFullscreen()`, Picture-in-Picture, `MediaSource`, or
+  `captureStream()`. `<audio>` isn't played (it has no box).
+- Positions and events come from sampling the player about four times a
+  second and right after each call: `timeupdate` is at most that often, and
+  `waiting` comes when frames stop for a second while it should play.
+
 ## [JavaScript APIs]($heading.id('apis'))
 
 | API | Supported |
@@ -463,8 +522,8 @@ iPad it gets a scene of its own.
 
 **Elements**
 
-- `video`, `audio`, `picture`, `progress` and `meter` (laid out, not drawn
-  as bars).
+- `audio`, `picture`, `progress` and `meter` (laid out, not drawn as
+  bars); `video` on Android and iOS ([Video]($link.ref('video'))).
 - `time`, `datetime-local`, `month`, `week` and `color` inputs have no
   pickers: they're plain text fields. `<input type=hidden>` is drawn as a
   text field: leave it out of native pages. A date field ignores `min` and

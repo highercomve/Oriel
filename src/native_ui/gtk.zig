@@ -373,6 +373,9 @@ pub const Surface = struct {
     /// there are any, and once soon after an operation.
     video_timer: c_uint = 0,
     video_kick: c_uint = 0,
+    /// A player was made since the last syncVideos (from a call that may
+    /// lay nothing out): placed at the next sample.
+    video_unplaced: bool = false,
     /// Decoded <img> pictures, one per image node (a clipboard preview is a
     /// new data: URI each time: keyed by node, replaced when its src changes).
     images: std.AutoHashMap(i64, Image),
@@ -1522,6 +1525,7 @@ fn makeVideo(s: *Surface, n: *Node) !*Video {
     v.* = .{ .picture = picture, .view = view, .clip = clip };
     v.tick_id = gtk_widget_add_tick_callback(picture, onVideoFrame, v, null);
     s.videos.putAssumeCapacity(n.id, v);
+    s.video_unplaced = true;
     return v;
 }
 
@@ -1622,6 +1626,7 @@ fn kickVideos(s: *Surface) void {
 fn onVideoKick(data: ?*anyopaque) callconv(.c) c_int {
     const s = surfaces.get(@intFromPtr(data)) orelse return 0;
     s.video_kick = 0;
+    if (s.video_unplaced) syncVideos(s);
     sampleVideos(s.token);
     return 0;
 }
@@ -1722,6 +1727,7 @@ fn contentFit(fit: ?[]const u8) c_int {
 /// (uncovered): inside its scroll container's view, not under a box
 /// painted after it.
 fn syncVideos(s: *Surface) void {
+    s.video_unplaced = false;
     var it = s.videos.iterator();
     while (it.next()) |e| {
         const v = e.value_ptr.*;

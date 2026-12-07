@@ -25,7 +25,9 @@ drawn by the GPU.
 
 The module is the `video` flag, **on by default** where it exists. With
 the native renderer (`native_ui`) it is off: the player goes over a
-WebView window. The page sees `window.oriel.features.video` and
+WebView window. There the page's own `<video>` element plays instead, on
+Linux, Windows and macOS, in the platform's player at the element's box
+([Native UI reference](native-ui-reference.md#video)). The page sees `window.oriel.features.video` and
 `oriel.video.available`.
 
 - **Linux** plays what the installed GStreamer plugins decode (`gst-libav`
@@ -156,3 +158,4 @@ media are files.
 - [Media server](media-server.md): serving local files and media sources with Range.
 - [Desktop](desktop.md): WebKitGTK on NVIDIA.
 - [Modules](modules.md): flags and availability.
+- [Native UI reference](native-ui-reference.md#video): `<video>` in the native renderer.

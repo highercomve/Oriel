@@ -34,8 +34,9 @@ pub fn missingOn(platform: Platform) []const []const u8 {
         // video: AVPlayerViewController is later work.
         .ios => &.{ "tray", "updater", "menu", "global_shortcut", "input", "media_server", "layer_shell", "fs_watch", "speakers", "video" },
         // gtk4-layer-shell is a Wayland thing. system_ai: Windows AI and
-        // macOS Foundation Models are later work, and so is video (Media
-        // Foundation, AVPlayerView).
+        // macOS Foundation Models are later work, and so is the WebView
+        // player module `video` (the native renderer's own <video> plays
+        // there: Media Foundation, AVPlayer; src/native_ui/media.zig).
         .windows, .macos => &.{ "layer_shell", "system_ai", "video" },
     };
 }

@@ -58,7 +58,8 @@ const Features = struct {
     /// `.permissions.bluetooth`.
     bluetooth: bool,
     /// A native video player over the window (oriel.video): Linux (GTK's
-    /// GStreamer media) and Android (MediaPlayer). Off with `native_ui`.
+    /// GStreamer media) and Android (MediaPlayer). Off with `native_ui`,
+    /// whose own <video> element plays instead (src/native_ui/media.zig).
     video: bool,
     // App-specific plugins
     global_shortcut: bool,
@@ -138,7 +139,10 @@ const Features = struct {
 
         f.native_ui = f.native_ui or f.zig_ui;
         // The player goes over a WebView window (and the page's
-        // oriel.video): the native renderer has neither.
+        // oriel.video): the native renderer has neither. Its own <video>
+        // plays without a flag on Linux, Windows and macOS (GStreamer and
+        // Media Foundation loaded at run time, AVFoundation linked:
+        // src/native_ui/media.zig).
         if (f.native_ui) f.video = false;
         if (f.native_ui and !(target.result.os.tag == .linux or target.result.os.tag == .windows or target.result.os.tag == .macos or target.result.os.tag == .ios)) {
             fatal("-Dnative_ui is experimental: Linux, Windows, macOS, Android and iOS only so far (docs/native-renderer.md)", .{});

@@ -2,6 +2,23 @@
 
 Notable changes in Oriel releases.
 
+## [Unreleased]
+
+### Added
+
+- Native renderer: `<video>` plays on Linux, Windows and macOS, in the
+  platform's player at the element's box: GStreamer's `playbin` (loaded
+  when the first video plays), Media Foundation's `IMFMediaEngine`, and
+  `AVPlayer`. http(s) and `file://` URLs, MP4 and HLS. The page gets an
+  `HTMLMediaElement` subset: `src`, `play()` (a promise), `pause()`,
+  `currentTime` (set to seek), `duration`, `paused`, `ended`, `seeking`,
+  `muted`, `volume`, `playbackRate`, `loop`, `readyState`, `error`, and
+  `loadedmetadata`, `timeupdate`, `playing`, `waiting`, `seeked`, `ended`,
+  `error` and the other media events. No built-in controls; the player
+  draws over the page, so menus and dialogs must not overlap a playing
+  video. Android and iOS still lay `<video>` out as a box. See
+  docs/native-ui-reference.md, "Video", and `examples/video-native`.
+
 ## [0.20.24] — 2026-12-07
 
 ### Added

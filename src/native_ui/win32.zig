@@ -321,6 +321,9 @@ pub const Surface = struct {
     /// <video> players by node (media.zig), made by the page's first
     /// host.media call for one; placed like fields (syncVideos).
     videos: std.AutoHashMapUnmanaged(i64, *Video) = .empty,
+    /// A player was made since the last syncVideos (from a call that may
+    /// lay nothing out): placed at the next sample.
+    video_unplaced: bool = false,
     /// Decoded pictures by node id (released with the node or a new src).
     images: std.AutoHashMap(i64, Image),
     /// Counts paints: an image's `used` is the paint that last looked at
@@ -1439,6 +1442,7 @@ fn makeVideo(s: *Surface, n: *Node) !*Video {
     const v = try s.gpa.create(Video);
     v.* = .{ .clip = clip, .view = view };
     s.videos.putAssumeCapacity(n.id, v);
+    s.video_unplaced = true;
     return v;
 }
 
@@ -1532,6 +1536,7 @@ fn onVideoTimer(s: *Surface) void {
     // killed this one), before the page's handlers run: they may close
     // the window.
     _ = c.SetTimer(s.hwnd, video_timer, media.sample_ms, null);
+    if (s.video_unplaced) syncFields(s);
     const hwnd = s.hwnd;
     var ids: [64]i64 = undefined;
     var count: usize = 0;
@@ -1585,6 +1590,7 @@ fn fitOf(fit: ?[]const u8) mf.Fit {
 /// Each player's windows at its node's content box, cut to what the page
 /// shows of it (fieldVisible), in the canvas's physical pixels.
 fn syncVideos(s: *Surface, po: *const PaintOrder) void {
+    s.video_unplaced = false;
     var it = s.videos.iterator();
     while (it.next()) |e| {
         const v = e.value_ptr.*;
