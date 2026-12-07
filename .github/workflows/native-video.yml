@@ -45,7 +45,7 @@ jobs:
       - name: Play an MP4 and an HLS stream
         working-directory: examples/video-native
         run: |
-          python -m http.server 8765 --bind 127.0.0.1 --directory media >/dev/null 2>&1 &
+          python serve.py 8765 media > server.log 2>&1 &
           sleep 1
           export ORIEL_VIDEO_HLS=http://127.0.0.1:8765/hls/index.m3u8 ORIEL_VIDEO_RESULT=$PWD/result.json
           # The result comes first; the first video then plays on for the
@@ -61,6 +61,7 @@ jobs:
         with:
           name: native-video-linux
           path: |
+            examples/video-native/server.log
             examples/video-native/result.json
             examples/video-native/linux.png
           if-no-files-found: ignore
@@ -79,25 +80,36 @@ jobs:
         working-directory: examples/video-native
         shell: pwsh
         run: |
-          $server = Start-Process python -ArgumentList '-m','http.server','8765','--bind','127.0.0.1','--directory','media' -PassThru -WindowStyle Hidden
+          $server = Start-Process python -ArgumentList 'serve.py','8765','media' -PassThru -WindowStyle Hidden -RedirectStandardError "$PWD\server.log" -RedirectStandardOutput "$PWD\server.out"
           Start-Sleep -Seconds 2
-          $env:ORIEL_VIDEO_HLS = 'http://127.0.0.1:8765/hls/index.m3u8'
-          $env:ORIEL_VIDEO_RESULT = "$PWD\result.json"
           $env:ORIEL_NUI_MEDIA = '1'
-          $p = Start-Process -FilePath .\zig-out\bin\oriel-video-native.exe -PassThru -RedirectStandardError "$PWD\stderr.txt" -RedirectStandardOutput "$PWD\stdout.txt"
-          if (-not $p.WaitForExit(120000)) { Stop-Process -Id $p.Id -Force; Write-Output "timed out" }
-          Get-Content stderr.txt -ErrorAction SilentlyContinue | Select-String -Pattern 'video|error|warn' | Select-Object -First 80
+          # Run 1: the MP4 as a file: URL and the HLS stream; run 2: the MP4
+          # over http (Media Foundation's network source, with ranges).
+          function Run-Check($name, $mp4, $hls) {
+            $env:ORIEL_VIDEO_MP4 = $mp4
+            $env:ORIEL_VIDEO_HLS = $hls
+            $env:ORIEL_VIDEO_RESULT = "$PWD\result-$name.json"
+            $p = Start-Process -FilePath .\zig-out\bin\oriel-video-native.exe -PassThru -RedirectStandardError "$PWD\stderr-$name.txt" -RedirectStandardOutput "$PWD\stdout-$name.txt"
+            if (-not $p.WaitForExit(120000)) { Stop-Process -Id $p.Id -Force; Write-Output "$name timed out" }
+            Get-Content "stderr-$name.txt" -ErrorAction SilentlyContinue | Select-String -Pattern 'page: video|error|warn' | Select-Object -First 60
+            if (Test-Path "result-$name.json") { Get-Content "result-$name.json" } else { Write-Output "${name}: no result" }
+            Write-Output "$name exit code: $($p.ExitCode)"
+            return $p.ExitCode
+          }
+          $file = "file:///" + ((Resolve-Path media\clip.mp4).Path -replace '\\', '/')
+          $a = Run-Check 'file-hls' $file 'http://127.0.0.1:8765/hls/index.m3u8'
+          $b = Run-Check 'http' 'http://127.0.0.1:8765/clip.mp4' ''
           Stop-Process -Id $server.Id -ErrorAction SilentlyContinue
-          if (Test-Path result.json) { Get-Content result.json } else { Write-Output "no result.json"; exit 1 }
-          Write-Output "exit code: $($p.ExitCode)"
-          exit $p.ExitCode
+          Write-Output "server:"; Get-Content server.log -ErrorAction SilentlyContinue | Select-Object -Last 40
+          if ($a[-1] -ne 0 -or $b[-1] -ne 0) { exit 1 }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: native-video-windows
           path: |
-            examples/video-native/result.json
-            examples/video-native/stderr.txt
+            examples/video-native/result-*.json
+            examples/video-native/stderr-*.txt
+            examples/video-native/server.log
           if-no-files-found: ignore
 
   macos:
@@ -113,7 +125,7 @@ jobs:
       - name: Play an MP4 and an HLS stream
         working-directory: examples/video-native
         run: |
-          python3 -m http.server 8765 --bind 127.0.0.1 --directory media >/dev/null 2>&1 &
+          python3 serve.py 8765 media > server.log 2>&1 &
           sleep 1
           export ORIEL_VIDEO_HLS=http://127.0.0.1:8765/hls/index.m3u8 ORIEL_VIDEO_RESULT=$PWD/result.json
           status=0
@@ -130,6 +142,7 @@ jobs:
         with:
           name: native-video-macos
           path: |
+            examples/video-native/server.log
             examples/video-native/result.json
             examples/video-native/out.txt
           if-no-files-found: ignore
