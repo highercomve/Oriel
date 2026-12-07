@@ -83,6 +83,7 @@ jobs:
           Start-Sleep -Seconds 2
           $env:ORIEL_VIDEO_HLS = 'http://127.0.0.1:8765/hls/index.m3u8'
           $env:ORIEL_VIDEO_RESULT = "$PWD\result.json"
+          $env:ORIEL_NUI_MEDIA = '1'
           $p = Start-Process -FilePath .\zig-out\bin\oriel-video-native.exe -PassThru -RedirectStandardError "$PWD\stderr.txt" -RedirectStandardOutput "$PWD\stdout.txt"
           if (-not $p.WaitForExit(120000)) { Stop-Process -Id $p.Id -Force; Write-Output "timed out" }
           Get-Content stderr.txt -ErrorAction SilentlyContinue | Select-String -Pattern 'video|error|warn' | Select-Object -First 80

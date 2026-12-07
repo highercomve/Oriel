@@ -1535,6 +1535,7 @@ fn mediaOp(ctx: *anyopaque, node: *Node, op: media.Op, value: f64, text: []const
             return true;
         },
     }
+    if (mf.trace()) log.info("video: {d} {t} {d} -> {d}", .{ node.id, op, value, out.* });
     if (op != .src or out.* == 1) _ = c.SetTimer(s.hwnd, video_timer, 16, null);
     return true;
 }

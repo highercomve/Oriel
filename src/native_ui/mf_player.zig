@@ -135,12 +135,18 @@ const Notify = extern struct {
         return left;
     }
 
-    fn eventNotify(n: *Notify, _: c.DWORD, _: c.DWORD_PTR, _: c.DWORD) callconv(.winapi) c.HRESULT {
+    fn eventNotify(n: *Notify, event: c.DWORD, p1: c.DWORD_PTR, p2: c.DWORD) callconv(.winapi) c.HRESULT {
+        if (trace()) log.info("video: media engine event {d} ({d}, 0x{x})", .{ event, p1, p2 });
         const hwnd = @atomicLoad(c.HWND, &n.hwnd, .acquire);
         if (hwnd != null) _ = c.PostMessageW(hwnd, n.msg, 0, 0);
         return 0;
     }
 };
+
+/// ORIEL_NUI_MEDIA set: the engine's events and states in the log.
+pub fn trace() bool {
+    return std.c.getenv("ORIEL_NUI_MEDIA") != null;
+}
 
 pub const Player = struct {
     engine: *c.IMFMediaEngine,
@@ -193,6 +199,7 @@ pub const Player = struct {
         const bstr = api.sys_alloc_string(wide.ptr);
         defer api.sys_free_string(bstr);
         const sr = e.lpVtbl.*.SetSource.?(e, bstr);
+        if (trace()) log.info("video: SetSource -> 0x{x:0>8}", .{@as(u32, @bitCast(sr))});
         if (sr < 0) p.fail("SetSource failed", sr);
         return p;
     }
@@ -248,7 +255,9 @@ pub const Player = struct {
 
     /// HAVE_METADATA or more: duration and size known.
     pub fn ready(p: *Player) bool {
-        return p.engine.lpVtbl.*.GetReadyState.?(p.engine) >= 1;
+        const state = p.engine.lpVtbl.*.GetReadyState.?(p.engine);
+        if (trace()) log.info("video: ready state {d}, network state {d}", .{ state, p.engine.lpVtbl.*.GetNetworkState.?(p.engine) });
+        return state >= 1;
     }
 
     /// Seconds: NaN unknown, inf live.
