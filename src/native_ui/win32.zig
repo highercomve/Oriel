@@ -672,7 +672,6 @@ fn initShared() !void {
         var video_wc = clip_wc;
         video_wc.lpfnWndProc = videoProc;
         video_wc.lpszClassName = video_class_name;
-        video_wc.hbrBackground = @ptrCast(@alignCast(c.GetStockObject(c.BLACK_BRUSH)));
         if (c.RegisterClassExW(&video_wc) == 0 and c.GetLastError() != 1410) return error.RegisterClassFailed;
         class_registered = true;
     }
@@ -1429,6 +1428,16 @@ fn videoProc(hwnd: c.HWND, msg: c.UINT, wparam: c.WPARAM, lparam: c.LPARAM) call
     switch (msg) {
         // The page's element takes the clicks (the canvas under it).
         c.WM_NCHITTEST => return c.HTTRANSPARENT,
+        // Black where the player hasn't drawn (no class brush: a stock
+        // brush's handle isn't a pointer Zig may cast to HBRUSH).
+        c.WM_ERASEBKGND => return 1,
+        c.WM_PAINT => {
+            var ps: c.PAINTSTRUCT = undefined;
+            const hdc = c.BeginPaint(hwnd, &ps);
+            if (hdc != null) _ = c.PatBlt(hdc, ps.rcPaint.left, ps.rcPaint.top, ps.rcPaint.right - ps.rcPaint.left, ps.rcPaint.bottom - ps.rcPaint.top, c.BLACKNESS);
+            _ = c.EndPaint(hwnd, &ps);
+            return 0;
+        },
         else => return c.DefWindowProcW(hwnd, msg, wparam, lparam),
     }
 }
@@ -1470,7 +1479,7 @@ fn loadVideo(s: *Surface, v: *Video, url: []const u8) bool {
     v.open_error = null;
     v.placed = .{ 0, 0 };
     if (url.len == 0) return true;
-    const p = mf.Player.open(s.gpa, url, @ptrCast(v.view.?), @ptrCast(s.hwnd.?), WM_VIDEO_WAKE) catch |err| {
+    const p = mf.Player.open(s.gpa, url, @ptrCast(v.view), @ptrCast(s.hwnd), WM_VIDEO_WAKE) catch |err| {
         v.open_error = switch (err) {
             error.NoMediaFoundation => "Media Foundation is not available (a Windows N edition needs the Media Feature Pack)",
             error.CreateFailed => "Media Foundation could not make a player",

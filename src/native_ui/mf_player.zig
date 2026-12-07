@@ -154,12 +154,15 @@ pub const Player = struct {
 
     /// A player for `url` drawing into `video` (a child window of ours),
     /// waking `wake_hwnd` with `wake_msg` when something happens.
-    pub fn open(gpa: std.mem.Allocator, url: []const u8, video: *anyopaque, wake_hwnd: *anyopaque, wake_msg: c.UINT) Error!*Player {
+    /// (The windows come as this file's HWND type, cast from win32.zig's
+    /// pointer to pointer: a window handle needn't be aligned as Zig
+    /// expects a pointer to be, so never through *anyopaque and back.)
+    pub fn open(gpa: std.mem.Allocator, url: []const u8, video: c.HWND, wake_hwnd: c.HWND, wake_msg: c.UINT) Error!*Player {
         if (!load()) return error.NoMediaFoundation;
         const f = factory orelse return error.NoMediaFoundation;
         const wide = std.unicode.utf8ToUtf16LeAllocZ(gpa, url) catch return error.OutOfMemory;
         defer gpa.free(wide);
-        const notify = Notify.create(@ptrCast(@alignCast(wake_hwnd)), wake_msg) orelse return error.OutOfMemory;
+        const notify = Notify.create(wake_hwnd, wake_msg) orelse return error.OutOfMemory;
         defer _ = Notify.release(notify); // the engine holds its own
         var attrs: ?*c.IMFAttributes = null;
         if (api.create_attributes(&attrs, 2) < 0) return error.CreateFailed;
