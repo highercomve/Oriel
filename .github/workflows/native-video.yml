@@ -47,7 +47,7 @@ jobs:
         run: |
           python serve.py 8765 media > server.log 2>&1 &
           sleep 1
-          export ORIEL_VIDEO_HLS=http://127.0.0.1:8765/hls/index.m3u8 ORIEL_VIDEO_RESULT=$PWD/result.json
+          export ORIEL_VIDEO_HLS=http://127.0.0.1:8765/hls/playback.m3u8 ORIEL_VIDEO_RESULT=$PWD/result.json
           # The result comes first; the first video then plays on for the
           # screenshot (headless.sh takes it at SHOT_AFTER and stops the app).
           export ORIEL_VIDEO_HOLD_MS=30000 SHOT=$PWD/linux.png SHOT_AFTER=25
@@ -97,7 +97,7 @@ jobs:
             return $p.ExitCode
           }
           $file = "file:///" + ((Resolve-Path media\clip.mp4).Path -replace '\\', '/')
-          $a = Run-Check 'file-hls' $file 'http://127.0.0.1:8765/hls/index.m3u8'
+          $a = Run-Check 'file-hls' $file 'http://127.0.0.1:8765/hls/playback.m3u8'
           $b = Run-Check 'http' 'http://127.0.0.1:8765/clip.mp4' ''
           Stop-Process -Id $server.Id -ErrorAction SilentlyContinue
           Write-Output "server:"; Get-Content server.log -ErrorAction SilentlyContinue | Select-Object -Last 40
@@ -127,7 +127,7 @@ jobs:
         run: |
           python3 serve.py 8765 media > server.log 2>&1 &
           sleep 1
-          export ORIEL_VIDEO_HLS=http://127.0.0.1:8765/hls/index.m3u8 ORIEL_VIDEO_RESULT=$PWD/result.json
+          export ORIEL_VIDEO_HLS=http://127.0.0.1:8765/hls/playback.m3u8 ORIEL_VIDEO_RESULT=$PWD/result.json
           status=0
           ./zig-out/bin/oriel-video-native > out.txt 2>&1 &
           pid=$!
