@@ -12,6 +12,7 @@
     { key: "tiles", label: "Summary tiles", el: "sec-tiles" },
     { key: "system", label: "System", el: "sec-system" },
     { key: "cpu", label: "CPU details", el: "sec-cpu" },
+    { key: "gpu", label: "Graphics", el: "sec-gpu" },
     { key: "mem", label: "Memory", el: "sec-mem" },
     { key: "disks", label: "Disks", el: "sec-disks" },
     { key: "net", label: "Network", el: "sec-net" },
@@ -71,6 +72,7 @@
   const procHistory = [];
   const coreHistory = []; // one per core
   const netHistory = new Map(); // interface → { rx: [], tx: [] }
+  const gpuHistory = new Map(); // PCI address → { load: [], vram: [] }
 
   // DOM Elements
   const elEngineBadge = $("engine-badge");
@@ -186,6 +188,7 @@
   function fitCanvases() {
     for (const id of ["cpu-chart", "mem-chart", "proc-chart", "cpu-big", "net-chart"]) fitCanvas($(id));
     for (const c of coreRows) fitCanvas(c.canvas);
+    for (const card of gpuCards) fitCanvas(card.canvas);
   }
 
   // Draw Sparklines into HTML5 Canvas (compatible with Oriel native_ui Cairo/Direct2D)
@@ -326,7 +329,7 @@
     try {
       // The filter goes along: matching processes are sent even when idle
       // (only the busiest rows reach the page otherwise).
-      const sample = await window.oriel.invoke("sample", { filter: filterText.trim(), application_id: applicationId });
+      const sample = await window.oriel.invoke("sample", { filter: filterText.trim(), application_id: applicationId, include_gpu: settings.show.gpu });
       if (!sample) return;
 
       lastSampleData = sample;
@@ -354,6 +357,10 @@
     if (shown("tiles")) applyTiles(sample, totalCount);
     if (shown("system")) setText($("sys-boot"), bootTime());
     if (shown("cpu")) applyCpu(sample);
+    const gpus = sample.gpus || [];
+    setClass($("sec-gpu"), "hidden", !shown("gpu") || gpus.length === 0);
+    if (shown("gpu") && gpus.length) applyGpus(gpus);
+    updateProcessFill();
     if (shown("mem")) applyMem(sample.mem);
     if (shown("disks")) applyDisks(sample.disks || []);
     if (shown("net")) applyNet(sample.net || []);
@@ -390,6 +397,13 @@
       if (!hist) netHistory.set(n.name, (hist = { rx: [], tx: [] }));
       pushHistory(hist.rx, n.rx_bps);
       pushHistory(hist.tx, n.tx_bps);
+    }
+    const byGpu = new Map((sample.gpus || []).map((gpu) => [gpu.id, gpu]));
+    for (const id of byGpu.keys()) if (!gpuHistory.has(id) && gpuHistory.size < 16) gpuHistory.set(id, { load: [], vram: [] });
+    for (const [id, history] of gpuHistory) {
+      const gpu = byGpu.get(id);
+      pushHistory(history.load, gpu?.utilization ?? null);
+      pushHistory(history.vram, vramPercent(gpu?.vram));
     }
     lastUptime = sample.uptime_seconds || 0;
   }
@@ -484,6 +498,103 @@
       setText(r.freq, c.freq_mhz > 0 ? `${(c.freq_mhz / 1000).toFixed(1)}G` : "");
       const busy = c.percent >= 80 ? "#f85149" : c.percent >= 50 ? "#d29922" : "#39c5bb";
       drawSparkline(r.canvas, coreHistory[i], 0, 100, busy, false);
+    }
+  }
+
+  let gpuKey = "";
+  let gpuCards = [];
+  const vramPercent = (vram) => vram?.total_bytes > 0 ? Math.min(100, vram.used_bytes / vram.total_bytes * 100) : null;
+  const formatPool = (pool) => `${formatBytes(pool.used_bytes)} / ${formatBytes(pool.total_bytes)}`;
+
+  function applyGpus(gpus) {
+    const key = gpus.map((gpu) => gpu.id).join("|");
+    const rebuilt = key !== gpuKey;
+    if (rebuilt) {
+      gpuKey = key;
+      const list = $("gpu-list");
+      list.textContent = "";
+      gpuCards = gpus.map(() => {
+        const card = document.createElement("div");
+        card.className = "gpu-card";
+        card.innerHTML = '<div class="panel-header"><span class="gpu-name"></span><span class="gpu-address"></span></div>' +
+          '<div class="gpu-legend"><span class="gpu-load"></span><span class="gpu-vram"></span></div>' +
+          '<div class="net-chart gpu-chart"><canvas width="320" height="76" aria-label="GPU load and VRAM history"></canvas></div>' +
+          '<div class="gpu-metrics"></div><pre class="gpu-processes"></pre>';
+        list.appendChild(card);
+        return {
+          name: card.querySelector(".gpu-name"), address: card.querySelector(".gpu-address"),
+          load: card.querySelector(".gpu-load"), vram: card.querySelector(".gpu-vram"),
+          metrics: card.querySelector(".gpu-metrics"), processes: card.querySelector(".gpu-processes"),
+          canvas: card.querySelector("canvas"),
+        };
+      });
+    }
+    setText($("gpu-count"), `${gpus.length} ${gpus.length === 1 ? "adapter" : "adapters"}`);
+    gpus.forEach((gpu, i) => {
+      const card = gpuCards[i];
+      setText(card.name, gpu.name);
+      setText(card.address, gpu.id);
+      setText(card.load, `GPU load ${gpu.utilization == null ? "—" : `${gpu.utilization}%`}`);
+      setText(card.vram, `VRAM ${gpu.vram ? `${formatPool(gpu.vram)} (${Math.round(vramPercent(gpu.vram))}%)` : "—"}`);
+      const metrics = [];
+      if (gpu.temp_c != null) metrics.push(`${Math.round(gpu.temp_c)}°C`);
+      if (gpu.core_mhz != null) metrics.push(`Core ${gpu.core_mhz} MHz`);
+      if (gpu.memory_mhz != null) metrics.push(`Memory ${gpu.memory_mhz} MHz`);
+      if (gpu.power_w != null) metrics.push(`${Math.round(gpu.power_w)} W${gpu.power_limit_w == null ? "" : ` / ${Math.round(gpu.power_limit_w)} W`}`);
+      if (gpu.fan_percent != null) metrics.push(`Fan ${gpu.fan_percent}%`);
+      else if (gpu.fan_rpm != null) metrics.push(`Fan ${gpu.fan_rpm} RPM`);
+      if (gpu.shared_memory) metrics.push(`Shared ${formatPool(gpu.shared_memory)}`);
+      if (gpu.pcie_rx_bps != null) metrics.push(`PCIe RX ${formatRate(gpu.pcie_rx_bps)}`);
+      if (gpu.pcie_tx_bps != null) metrics.push(`PCIe TX ${formatRate(gpu.pcie_tx_bps)}`);
+      setText(card.metrics, metrics.join(" · "));
+      const processes = gpu.processes;
+      setClass(card.processes, "hidden", processes == null);
+      if (processes != null) {
+        const rows = processes.map((p) => {
+          const kind = p.kind === "both" ? "G+C" : p.kind === "compute" ? "C" : "G";
+          const bytes = p.memory_bytes == null ? "—" : formatBytes(p.memory_bytes);
+          return `${String(p.pid).padStart(8)}  ${kind.padStart(3)}  ${bytes.padStart(9)}  ${p.name.replace(/[\r\n]/g, " ")}`;
+        });
+        setText(card.processes, rows.length ? [`GPU processes · ${rows.length} of ${gpu.process_count} by VRAM`, ...rows].join("\n") : "No active GPU processes");
+      }
+      fitCanvas(card.canvas);
+      drawGpu(card.canvas, gpuHistory.get(gpu.id));
+    });
+    if (rebuilt) requestAnimationFrame(() => {
+      if (lastSampleData !== null && lastSampleData.gpus === gpus && shown("gpu")) {
+        for (let i = 0; i < gpuCards.length; i++) {
+          fitCanvas(gpuCards[i].canvas);
+          drawGpu(gpuCards[i].canvas, gpuHistory.get(gpus[i].id));
+        }
+      }
+    });
+  }
+
+  function drawGpu(canvas, history) {
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const w = canvas.width, h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = "rgba(139, 148, 158, 0.16)";
+    for (const q of [0.25, 0.5, 0.75]) ctx.fillRect(0, Math.round(h * q), w, 1);
+    if (!history) return;
+    const step = (w - 4) / (HISTORY_LEN - 1);
+    for (const [series, color] of [[history.load, "#39c5bb"], [history.vram, "#58a6ff"]]) {
+      let connected = false;
+      ctx.beginPath();
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineWidth = 1.5;
+      for (let i = 0; i < series.length; i++) {
+        const value = series[i];
+        if (!Number.isFinite(value)) { connected = false; continue; }
+        const x = w - 2 - (series.length - 1 - i) * step;
+        const y = h - 2 - (h - 4) * Math.min(100, Math.max(0, value)) / 100;
+        if (connected) ctx.lineTo(x, y);
+        else { ctx.moveTo(x, y); ctx.fillRect(x - 1, y - 1, 2, 2); }
+        connected = true;
+      }
+      ctx.stroke();
     }
   }
 
@@ -852,8 +963,16 @@
   }
 
   // Settings: the parts shown, and the sampling interval.
+  function updateProcessFill() {
+    const others = SECTIONS.some((s) => s.key !== "proc" && s.key !== "tiles" && !$(s.el).classList.contains("hidden"));
+    setClass($("sec-proc"), "fill", !others);
+  }
+
   function applySettings() {
-    for (const s of SECTIONS) setClass($(s.el), "hidden", !shown(s.key));
+    for (const s of SECTIONS) {
+      const empty = s.key === "gpu" && !lastSampleData?.gpus?.length;
+      setClass($(s.el), "hidden", !shown(s.key) || empty);
+    }
     // The panels row: as many columns as panels shown, gone when none is.
     const panels = PANEL_KEYS.filter(shown).length;
     const row = $("panels-row");
@@ -863,8 +982,7 @@
     const visible = PANEL_KEYS.filter(shown);
     for (const k of PANEL_KEYS) setClass($(SECTIONS.find((s) => s.key === k).el), "span-2", panels === 3 && k === visible[1]);
     // The processes fill what's left when they're nearly alone.
-    const others = SECTIONS.filter((s) => s.key !== "proc" && s.key !== "tiles" && shown(s.key)).length;
-    setClass($("sec-proc"), "fill", others === 0);
+    updateProcessFill();
     setText(elCpuToggle, shown("cpu") ? "▾" : "▸");
     setText(elCadenceNote, `60 samples kept · ${settings.interval / 1000} s cadence`);
     for (const b of document.querySelectorAll("#interval-group .btn-toggle")) setClass(b, "active", Number(b.dataset.ms) === settings.interval);
@@ -918,6 +1036,7 @@
     settings.show[key] = !shown(key);
     saveSettings();
     applySettings();
+    if (key === "gpu" && settings.show.gpu) performSample();
   }
 
   // Actions
@@ -1246,6 +1365,7 @@
         const meta = await window.oriel.invoke("get_meta");
         if (meta) {
           if (meta.os === "windows") useWindowsWording();
+          if (meta.os !== "linux") { unavailable.add("gpu"); applySettings(); }
           elEngineBadge.textContent = meta.native_ui ? "native_ui" : "WebView";
           if (!meta.native_ui) {
             elEngineBadge.className = "badge badge-secondary";

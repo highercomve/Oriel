@@ -840,6 +840,47 @@ canvas {
   color: var(--accent-danger);
 }
 
+/* Graphics: one trace per metric, across the last 60 samples. */
+.gpu-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.gpu-card {
+  display: flex;
+  flex: 1 1 375px;
+  flex-direction: column;
+  min-width: 0;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+}
+
+.gpu-name {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-main);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.gpu-address, .gpu-processes { font: 11px/16px var(--font-mono); }
+.gpu-address, .gpu-metrics { color: var(--text-muted); }
+.gpu-metrics { font-size: 11px; }
+.gpu-legend { display: flex; flex-wrap: wrap; gap: 8px; font: 12px var(--font-mono); }
+.gpu-load { color: #39c5bb; }
+.gpu-vram { color: #58a6ff; }
+.gpu-chart { height: 76px; }
+.gpu-processes {
+  margin: 0;
+  color: var(--text-main);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
 /* System */
 .kv-grid {
   display: grid;

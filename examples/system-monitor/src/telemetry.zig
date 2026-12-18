@@ -103,6 +103,44 @@ pub const SensorSample = struct {
     temp_c: f64,
 };
 
+pub const max_gpus = 16;
+
+pub const GpuMemory = struct {
+    used_bytes: u64,
+    total_bytes: u64,
+
+    pub fn percent(m: GpuMemory) f64 {
+        return pct(@min(m.used_bytes, m.total_bytes), m.total_bytes);
+    }
+};
+
+pub const GpuProcess = struct {
+    pid: u32,
+    name: []const u8 = "",
+    memory_bytes: ?u64,
+    kind: enum { graphics, compute, both },
+};
+
+pub const GpuSample = struct {
+    id: []const u8,
+    name: []const u8,
+    utilization: ?u32 = null,
+    vram: ?GpuMemory = null,
+    shared_memory: ?GpuMemory = null,
+    temp_c: ?f64 = null,
+    core_mhz: ?u32 = null,
+    memory_mhz: ?u32 = null,
+    power_w: ?f64 = null,
+    power_limit_w: ?f64 = null,
+    fan_percent: ?u32 = null,
+    fan_rpm: ?u32 = null,
+    pcie_rx_bps: ?u64 = null,
+    pcie_tx_bps: ?u64 = null,
+    // Null when the driver does not expose a process list.
+    processes: ?[]GpuProcess = null,
+    process_count: usize = 0,
+};
+
 pub const SystemSample = struct {
     cpu: CpuInfo,
     mem: MemInfo,
@@ -120,6 +158,7 @@ pub const SystemSample = struct {
     disks: []DiskSample,
     net: []NetSample,
     sensors: []SensorSample,
+    gpus: []GpuSample = &.{},
     sample_time_ms: f64,
     engine: []const u8,
 

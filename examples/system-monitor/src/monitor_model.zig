@@ -5,6 +5,7 @@ pub const sections = [_][]const u8{ "tiles", "system", "cpu", "mem", "disks", "n
 pub const section_labels = [_][]const u8{ "Summary tiles", "System", "CPU details", "Memory", "Disks", "Network", "Sensors", "Processes" };
 pub const Settings = struct {
     shown: [8]bool = @splat(true),
+    show_gpu: bool = true,
     interval_ms: u32 = 2000,
     interface: [64]u8 = @splat(0),
     interface_len: usize = 0,
@@ -19,7 +20,10 @@ pub const History = struct {
     next: usize = 0,
     pub fn push(h: *History, value: f64) void {
         std.debug.assert(h.next < h.values.len);
-        h.values[h.next] = if (std.math.isFinite(value)) @max(0, value) else 0;
+        h.push_optional(if (std.math.isFinite(value)) value else 0);
+    }
+    pub fn push_optional(h: *History, value: ?f64) void {
+        h.values[h.next] = if (value) |v| @max(0, v) else std.math.nan(f64);
         h.next = (h.next + 1) % h.values.len;
         h.len = @min(h.len + 1, h.values.len);
     }
@@ -39,6 +43,43 @@ pub const NetHistory = struct {
     rx: History = .{},
     tx: History = .{},
 };
+pub const GpuHistory = struct {
+    id: [32]u8 = @splat(0),
+    utilization: History = .{},
+    vram: History = .{},
+};
+
+pub const GpuHistories = struct {
+    devices: [tm.max_gpus]GpuHistory = @splat(.{}),
+
+    pub fn get(h: *GpuHistories, id: []const u8) ?*GpuHistory {
+        if (id.len == 0 or id.len >= 32) return null;
+        for (&h.devices) |*d| if (std.mem.eql(u8, std.mem.sliceTo(&d.id, 0), id)) return d;
+        for (&h.devices) |*d| {
+            if (d.id[0] != 0) continue;
+            @memcpy(d.id[0..id.len], id);
+            return d;
+        }
+        return null;
+    }
+
+    pub fn push(h: *GpuHistories, gpus: []const tm.GpuSample) void {
+        for (gpus) |gpu| _ = h.get(gpu.id);
+        for (&h.devices) |*d| {
+            if (d.id[0] == 0) continue;
+            for (gpus) |gpu| {
+                if (!std.mem.eql(u8, std.mem.sliceTo(&d.id, 0), gpu.id)) continue;
+                d.utilization.push_optional(if (gpu.utilization) |v| @floatFromInt(v) else null);
+                d.vram.push_optional(if (gpu.vram) |v| v.percent() else null);
+                break;
+            } else {
+                d.utilization.push_optional(null);
+                d.vram.push_optional(null);
+            }
+        }
+    }
+};
+
 pub const Histories = struct {
     cpu: History = .{},
     mem: History = .{},
@@ -49,6 +90,7 @@ pub const Histories = struct {
     cores: [256]History = @splat(.{}),
     net: [32]NetHistory = @splat(.{}),
     net_len: usize = 0,
+    gpu: GpuHistories = .{},
     pub fn network(h: *Histories, name: []const u8) ?*NetHistory {
         for (h.net[0..h.net_len]) |*n| if (std.mem.eql(u8, n.name[0..n.len], name)) return n;
         if (h.net_len == h.net.len or name.len > 64) return null;
@@ -70,6 +112,7 @@ pub const Histories = struct {
             hist.rx.push(n.rx_bps);
             hist.tx.push(n.tx_bps);
         };
+        h.gpu.push(sample.gpus);
     }
 };
 pub const Sort = enum { cpu, mem, threads, pid, name };
@@ -201,6 +244,20 @@ test "history wraps chronologically and rejects non-finite samples" {
     h.push(std.math.nan(f64));
     try std.testing.expectEqual(@as(f64, 0), h.at(59));
 }
+test "GPU histories stay with each device and unavailable data makes gaps" {
+    var h: GpuHistories = .{};
+    const a: tm.GpuSample = .{ .id = "a", .name = "A", .utilization = 0 };
+    const b: tm.GpuSample = .{ .id = "b", .name = "B", .utilization = 75, .vram = .{ .used_bytes = 1, .total_bytes = 2 } };
+    h.push(&.{ a, b });
+    h.push(&.{b});
+    h.push(&.{ b, a });
+    const ah = h.get("a").?;
+    try std.testing.expectEqual(@as(f64, 0), ah.utilization.at(0));
+    try std.testing.expect(std.math.isNan(ah.utilization.at(1)));
+    try std.testing.expectEqual(@as(f64, 0), ah.utilization.at(2));
+    try std.testing.expectEqual(@as(f64, 50), h.get("b").?.vram.at(2));
+}
+
 test "selection filters before stable deterministic sorting" {
     const rows = [_]tm.ProcessRow{
         .{ .pid = 20, .name = "worker", .command = "job", .user = "test", .state = "S", .threads = 1, .cpu_percent = 2, .mem_rss_bytes = 10 },

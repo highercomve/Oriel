@@ -24,7 +24,7 @@ pub fn build(b: *std.Build) void {
     b.step("test", "Test histories and process filtering/sorting").dependOn(&b.addRunArtifact(model_tests).step);
     // The .oriel views, embedded by name (@embedFile("monitor.oriel")):
     // views/ is outside src/, the app module's root.
-    const view_names = [_][]const u8{ "monitor", "process", "application", "disk", "settings", "actions", "confirm" };
+    const view_names = [_][]const u8{ "monitor", "process", "application", "disk", "gpu", "settings", "actions", "confirm" };
     var imports: [view_names.len + 1]std.Build.Module.Import = undefined;
     for (view_names, imports[0..view_names.len]) |name, *view| view.* = .{
         .name = b.fmt("{s}.oriel", .{name}),
@@ -52,7 +52,7 @@ pub fn build(b: *std.Build) void {
         .package = .{
             .id = "dev.oriel.SystemMonitor",
             .name = "Oriel System Monitor",
-            .summary = "Live CPU, memory and process monitor with Oriel and native_ui",
+            .summary = "Live CPU, memory, graphics and process monitor with Oriel and native_ui",
             .description = "A fast, lightweight desktop system monitor featuring direct kernel telemetry and native rendering.",
             .categories = "System;Monitor;",
             .version = version,

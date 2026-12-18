@@ -11,6 +11,7 @@ const Shell = ui.View(@embedFile("monitor.oriel"));
 const Row = ui.View(@embedFile("process.oriel"));
 const AppRow = ui.View(@embedFile("application.oriel"));
 const Disk = ui.View(@embedFile("disk.oriel"));
+const Gpu = ui.View(@embedFile("gpu.oriel"));
 const Settings = ui.View(@embedFile("settings.oriel"));
 const Actions = ui.View(@embedFile("actions.oriel"));
 const Confirm = ui.View(@embedFile("confirm.oriel"));
@@ -21,6 +22,8 @@ const confirm_id: i64 = 3000;
 const rows_base: i64 = 10000;
 const disk_base: i64 = 20000;
 const app_rows_base: i64 = 30000;
+const gpu_base: i64 = 40000;
+const gpu_template: i64 = 17000;
 const row_capacity = 96;
 const row_height = 34;
 const sample_request = 1;
@@ -77,7 +80,13 @@ const State = struct {
     samples: u64 = 0,
     update_step: UpdateStep = .check,
 };
-const SavedSettings = struct { shown: [8]bool = @splat(true), interval_ms: u32 = 2000, interface: []const u8 = "", applications_view: bool = true };
+const SavedSettings = struct {
+    shown: [8]bool = @splat(true),
+    show_gpu: bool = true,
+    interval_ms: u32 = 2000,
+    interface: []const u8 = "",
+    applications_view: bool = true,
+};
 var s: State = .{};
 pub fn configure(io: std.Io) void {
     s.io = io;
@@ -113,13 +122,14 @@ fn boot(e: *ui.Engine) !void {
     s.program = .init(e.gpa);
     s.action_arena = .init(e.gpa);
     s.initialized = true;
-    inline for (.{ .{ Shell, 10000 }, .{ Row, 11000 }, .{ AppRow, 16000 }, .{ Disk, 12000 }, .{ Settings, 13000 }, .{ Actions, 14000 }, .{ Confirm, 15000 } }) |v| try v[0].prepare(&e.tree, v[1]);
+    inline for (.{ .{ Shell, 10000 }, .{ Row, 11000 }, .{ AppRow, 16000 }, .{ Disk, 12000 }, .{ Settings, 13000 }, .{ Actions, 14000 }, .{ Confirm, 15000 }, .{ Gpu, gpu_template } }) |v| try v[0].prepare(&e.tree, v[1]);
     _ = try Shell.mount(&e.tree, root_id, 10000, &.{});
     e.tree.root = e.tree.get(root_id);
     load_settings(e) catch |err| std.log.warn("monitor settings: {s}", .{@errorName(err)});
     // Retain hidden sections so changing settings keeps their node identity.
     inline for (model.sections) |name| e.tree.get(sid(name)).?.stamp_owned = false;
     e.tree.get(sid("panels-row")).?.stamp_owned = false;
+    e.tree.get(sid("gpu")).?.stamp_owned = false;
     try visibility(e);
     try sort_labels(e);
     try view_labels(e);
@@ -148,6 +158,7 @@ fn load_settings(e: *ui.Engine) !void {
     const parsed = std.json.parseFromSlice(SavedSettings, e.gpa, bytes, .{ .ignore_unknown_fields = true }) catch return;
     defer parsed.deinit();
     s.settings.shown = parsed.value.shown;
+    s.settings.show_gpu = parsed.value.show_gpu;
     s.settings.interval_ms = parsed.value.interval_ms;
     s.applications_view = parsed.value.applications_view;
     const name = std.mem.trimEnd(u8, parsed.value.interface, "\x00");
@@ -157,12 +168,18 @@ fn load_settings(e: *ui.Engine) !void {
 }
 fn save_settings(e: *ui.Engine) !void {
     const path = s.settings_path orelse return;
-    const bytes = try std.json.Stringify.valueAlloc(e.gpa, SavedSettings{ .shown = s.settings.shown, .interval_ms = s.settings.interval_ms, .interface = s.settings.interface[0..s.settings.interface_len], .applications_view = s.applications_view }, .{});
+    const bytes = try std.json.Stringify.valueAlloc(e.gpa, SavedSettings{
+        .shown = s.settings.shown,
+        .show_gpu = s.settings.show_gpu,
+        .interval_ms = s.settings.interval_ms,
+        .interface = s.settings.interface[0..s.settings.interface_len],
+        .applications_view = s.applications_view,
+    }, .{});
     defer e.gpa.free(bytes);
     try std.Io.Dir.cwd().writeFile(s.io, .{ .sub_path = path, .data = bytes });
 }
 fn visibility(e: *ui.Engine) !void {
-    var ids: [5]i64 = undefined;
+    var ids: [6]i64 = undefined;
     var panels: [4]i64 = undefined;
     var count: usize = 0;
     var panel_count: usize = 0;
@@ -182,6 +199,10 @@ fn visibility(e: *ui.Engine) !void {
                 count += 1;
             }
         }
+    }
+    if (s.settings.show_gpu and s.sample != null and s.sample.?.value.gpus.len > 0) {
+        ids[count] = sid("gpu");
+        count += 1;
     }
     if (!try e.tree.stampKids(sid("panels-row"), panels[0..panel_count])) return error.InvalidTemplate;
     if (panel_count > 0) {
@@ -213,7 +234,7 @@ fn request_sample(e: *ui.Engine) !void {
     }
     s.in_flight = true;
     errdefer s.in_flight = false;
-    try ui.invoke(e, sample_request, "sample", .{ .filter = s.filter[0..s.filter_len], .application_id = s.application_id });
+    try ui.invoke(e, sample_request, "sample", .{ .filter = s.filter[0..s.filter_len], .application_id = s.application_id, .include_gpu = s.settings.show_gpu });
 }
 fn timer(e: *ui.Engine, id: u32) !void {
     if (id == s.notification_timer) {
@@ -363,6 +384,7 @@ fn render_sample(e: *ui.Engine) !void {
         var amount: [40]u8 = undefined;
         try text(e, sid("mem-detail"), try std.fmt.bufPrint(&buf, "{s} total", .{try fmt.bytes(&amount, @floatFromInt(sample.mem.total_bytes))}));
     }
+    if (s.settings.show_gpu) try render_gpus(e);
     if (s.settings.shown[4]) try render_disks(e);
     if (s.settings.shown[5]) try render_network(e);
     if (s.settings.shown[6]) try render_sensors(e);
@@ -383,6 +405,53 @@ fn core_height(e: *ui.Engine) !void {
     const core_h: f32 = @floatFromInt(((count + cols - 1) / cols) * 21 -| 3);
     try height(e, sid("core-chart"), @max(18, core_h));
     try height(e, sid("cpu-chart"), if (e.tree.width <= 1000) 110 else @max(96, core_h - 25));
+}
+
+fn gpu_id(index: usize) i64 {
+    return gpu_base + @as(i64, @intCast(index)) * 16;
+}
+
+fn gpu_layout(e: *ui.Engine) !void {
+    if (!s.settings.show_gpu) return;
+    const sample = if (s.sample) |v| v.value else return;
+    const count = @min(sample.gpus.len, tm.max_gpus);
+    const available = @max(100, e.tree.width - 62 - e.tree.get(sid("body")).?.gutter);
+    const card_width = if (count > 1 and available >= 750) (available - 12) / 2 else available;
+    for (0..count) |i| {
+        const id = gpu_id(i);
+        if (e.tree.get(id) != null) try width(e, id, card_width);
+    }
+}
+
+fn render_gpus(e: *ui.Engine) !void {
+    const gpus = s.sample.?.value.gpus;
+    const count = @min(gpus.len, tm.max_gpus);
+    var ids: [tm.max_gpus]i64 = undefined;
+    var title: [48]u8 = undefined;
+    try text(e, sid("gpu-count"), try std.fmt.bufPrint(&title, "{d} {s}", .{ count, if (count == 1) "adapter" else "adapters" }));
+    for (gpus[0..count], 0..) |gpu, i| {
+        const id = gpu_id(i);
+        var load: [32]u8 = undefined;
+        var memory: [128]u8 = undefined;
+        var amount: [84]u8 = undefined;
+        var metrics: [512]u8 = undefined;
+        var processes: [2048]u8 = undefined;
+        const bindings = [_]ui.Binding{
+            .{ .name = "name", .value = gpu.name },
+            .{ .name = "address", .value = gpu.id },
+            .{ .name = "load", .value = if (gpu.utilization) |v| try std.fmt.bufPrint(&load, "GPU load {d}%", .{v}) else "GPU load —" },
+            .{ .name = "vram", .value = if (gpu.vram) |v| try std.fmt.bufPrint(&memory, "VRAM {s} ({d:.0}%)", .{ try fmt.gpu_memory(&amount, v), v.percent() }) else "VRAM —" },
+            .{ .name = "metrics", .value = try fmt.gpu_metrics(&metrics, gpu) },
+            .{ .name = "processes", .value = try fmt.gpu_processes(&processes, gpu) },
+        };
+        if (e.tree.get(id) == null) {
+            _ = try Gpu.mount(&e.tree, id, gpu_template, &bindings);
+        } else try Gpu.update(&e.tree, id, &bindings);
+        try display(e, Gpu.id("processes", id), gpu.processes != null);
+        ids[i] = id;
+    }
+    if (!try e.tree.stampKids(sid("gpu-list"), ids[0..count])) return error.InvalidTemplate;
+    try gpu_layout(e);
 }
 
 fn render_disks(e: *ui.Engine) !void {
@@ -601,6 +670,9 @@ fn redraw(e: *ui.Engine) !void {
         try charts.legend(e, &s.program, sid("cpu-legend"), sample.cpu);
         try charts.cores(e, &s.program, sid("core-chart"), &s.history, sample);
     }
+    if (s.settings.show_gpu) for (sample.gpus[0..@min(sample.gpus.len, tm.max_gpus)], 0..) |gpu, i| {
+        if (s.history.gpu.get(gpu.id)) |h| try charts.gpu(e, &s.program, Gpu.id("history", gpu_id(i)), h);
+    };
     if (s.settings.shown[3]) try charts.memory(e, &s.program, sid("mem-chart"), sample.mem);
     if (s.settings.shown[4]) for (sample.disks[0..s.disk_count], 0..) |disk, i| try charts.disk(e, &s.program, Disk.id("bar", disk_base + @as(i64, @intCast(i)) * 10), disk);
     if (s.settings.shown[5] and sample.net.len > 0) if (s.history.network(sample.net[s.network_index].name)) |h| {
@@ -615,6 +687,7 @@ fn resized(e: *ui.Engine) !void {
     try visibility(e);
     if (s.settings_open) try cap_overlay(e, settings_id, 52);
     if (s.actions_open) try cap_overlay(e, actions_id, 130);
+    try gpu_layout(e);
     try core_height(e);
     layout(e);
     try redraw(e);
@@ -880,6 +953,13 @@ fn handle_event(e: *ui.Engine, id: i64, kind: []const u8, data: []const u8) !boo
     return false;
 }
 fn settings_click(e: *ui.Engine, id: i64) !bool {
+    if (id == Settings.id("gpu", settings_id)) {
+        s.settings.show_gpu = !s.settings.show_gpu;
+        try visibility(e);
+        try save_settings(e);
+        if (s.settings.show_gpu) try request_sample(e);
+        return true;
+    }
     inline for (model.sections, 0..) |name, i| if (id == Settings.id(name, settings_id)) {
         s.settings.shown[i] = !s.settings.shown[i];
         try visibility(e);
@@ -1095,8 +1175,10 @@ fn responsive(e: *ui.Engine, panels: []const i64, processes_only: bool) !void {
     try e.tree.updateUiProps(sid("proc-scroll"), list);
 }
 fn settings_state(e: *ui.Engine) !void {
+    try display(e, Settings.id("gpu-setting", settings_id), builtin.os.tag == .linux);
     layout(e);
     inline for (model.sections, 0..) |name, i| try charts.toggle(e, &s.program, Settings.id(name ++ "-switch", settings_id), s.settings.shown[i]);
+    if (builtin.os.tag == .linux) try charts.toggle(e, &s.program, Settings.id("gpu-switch", settings_id), s.settings.show_gpu);
 }
 
 fn action_hover(e: *ui.Engine, hovered: i64) !void {

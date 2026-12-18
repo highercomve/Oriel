@@ -12,6 +12,7 @@ const linux = std.os.linux;
 const Io = std.Io;
 
 const tm = @import("telemetry.zig");
+const gpu = @import("gpu_linux.zig");
 const applications = @import("applications.zig");
 const DesktopCatalog = @import("desktop_apps.zig").Catalog;
 const CoreSample = tm.CoreSample;
@@ -86,6 +87,7 @@ pub const Sampler = struct {
     /// The page's process filter for the next sample (borrowed; main.zig).
     filter: []const u8 = "",
     application_id: u64 = 0,
+    gpu_sampler: ?gpu.Sampler = null,
     desktop_apps: ?DesktopCatalog = null,
     proc_dir: ?Io.Dir = null,
     prev: Ticks = .{},
@@ -133,12 +135,13 @@ pub const Sampler = struct {
             // A first sample: the next one has deltas to work from.
             var arena = std.heap.ArenaAllocator.init(gpa);
             defer arena.deinit();
-            _ = s.sample(actual_io, arena.allocator()) catch {};
+            _ = s.sample_with_options(actual_io, arena.allocator(), false) catch {};
         };
         return s;
     }
 
     pub fn deinit(s: *Sampler, io: Io) void {
+        if (s.gpu_sampler) |*g| g.deinit();
         if (s.desktop_apps) |*catalog| catalog.deinit();
         if (s.proc_dir) |d| d.close(io);
         s.prev_cores.deinit(s.gpa);
@@ -388,6 +391,10 @@ pub const Sampler = struct {
     }
 
     pub fn sample(s: *Sampler, io: Io, arena: std.mem.Allocator) !SystemSample {
+        return s.sample_with_options(io, arena, true);
+    }
+
+    pub fn sample_with_options(s: *Sampler, io: Io, arena: std.mem.Allocator, include_gpu: bool) !SystemSample {
         const t0 = Io.Clock.Timestamp.now(io, .awake);
         s.samples += 1;
         const dt_s: f64 = if (s.prev_time) |p| @as(f64, @floatFromInt(p.durationTo(t0).raw.toNanoseconds())) / 1e9 else 0;
@@ -418,6 +425,10 @@ pub const Sampler = struct {
         const disks = try s.sampleDisks(io, arena, dt_s);
         const nets = try s.sampleNets(io, arena, dt_s);
         const sensors = try s.sampleSensors(io, arena, &cpu);
+        const gpus: []tm.GpuSample = if (include_gpu) blk: {
+            if (s.gpu_sampler == null) s.gpu_sampler = try gpu.Sampler.init(io);
+            break :blk try s.gpu_sampler.?.sample(io, arena, procs.items);
+        } else &.{};
 
         const t1 = Io.Clock.Timestamp.now(io, .awake);
         return .{
@@ -436,6 +447,7 @@ pub const Sampler = struct {
             .disks = disks,
             .net = nets,
             .sensors = sensors,
+            .gpus = gpus,
             .sample_time_ms = @as(f64, @floatFromInt(t0.durationTo(t1).raw.toNanoseconds())) / 1e6,
             .engine = "Zig direct /proc + /sys (kernel telemetry, 0 spawns)",
         };
@@ -1022,5 +1034,6 @@ test "sampler: 50 samples" {
     for (r.disks) |d| std.debug.print("disk {s} {s} {s} {d}/{d} r {d:.0} w {d:.0}\n", .{ d.name, d.mount, d.fs, d.used_bytes, d.total_bytes, d.read_bps, d.write_bps });
     for (r.net) |n| std.debug.print("net {s} up={} rx {d:.0}/s tx {d:.0}/s\n", .{ n.name, n.up, n.rx_bps, n.tx_bps });
     for (r.sensors) |x| std.debug.print("sensor {s} {d:.1}\n", .{ x.name, x.temp_c });
+    for (r.gpus) |g| std.debug.print("gpu {s} {s}: busy {?d}%, temp {?d:.1}°C, VRAM {any}, processes {d}\n", .{ g.id, g.name, g.utilization, g.temp_c, g.vram, g.process_count });
     for (r.processes[0..@min(5, r.processes.len)]) |p| std.debug.print("proc {d} {s} [{s}] thr {d} {s}\n", .{ p.pid, p.name, p.user, p.threads, p.command });
 }

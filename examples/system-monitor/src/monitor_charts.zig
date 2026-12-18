@@ -75,6 +75,34 @@ pub fn cpu(e: *ui.Engine, p: *ui.Program, id: i64, h: *const model.Histories) !v
     }
     try finish(e, p, id);
 }
+pub fn gpu(e: *ui.Engine, p: *ui.Program, id: i64, h: *const model.GpuHistory) !void {
+    const size = start(e, p, id, 0x0e1117) orelse return;
+    p.fillStyle(oriel.canvas.rgba(0x8b949e, 0.16));
+    for ([_]f32{ 0.25, 0.5, 0.75 }) |q| p.fillRect(0, @round(size.h * q), size.w, 1);
+    for ([_]*const model.History{ &h.utilization, &h.vram }, [_]u24{ 0x39c5bb, 0x58a6ff }) |series, color| {
+        const step = (size.w - 4) / @as(f32, @floatFromInt(series.values.len - 1));
+        p.beginPath();
+        p.strokeStyle(rgb(color));
+        p.fillStyle(rgb(color));
+        p.lineWidth(1.5);
+        var connected = false;
+        for (0..series.len) |i| {
+            const value = series.at(i);
+            if (!std.math.isFinite(value)) {
+                connected = false;
+                continue;
+            }
+            const x = size.w - 2 - @as(f32, @floatFromInt(series.len - 1 - i)) * step;
+            const y = size.h - 2 - (size.h - 4) * @as(f32, @floatCast(std.math.clamp(value / 100, 0, 1)));
+            if (connected) p.lineTo(x, y) else p.moveTo(x, y);
+            if (!connected) p.fillRect(x - 1, y - 1, 2, 2);
+            connected = true;
+        }
+        p.stroke();
+    }
+    try finish(e, p, id);
+}
+
 pub fn legend(e: *ui.Engine, p: *ui.Program, id: i64, c: tm.CpuInfo) !void {
     _ = start(e, p, id, 0x161b22) orelse return;
     const names = [_][]const u8{ "user", "system", "iowait" };

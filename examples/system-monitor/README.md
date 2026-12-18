@@ -1,6 +1,6 @@
 # Oriel System Monitor
 
-Live CPU, memory, and process monitor with three renderer modes: **WebView**, **native web** (JavaScript and native elements), and **Oriel** (compiled `.oriel` views and Zig, without JavaScript).
+Live CPU, memory, graphics, and process monitor with three renderer modes: **WebView**, **native web** (JavaScript and native elements), and **Oriel** (compiled `.oriel` views and Zig, without JavaScript).
 
 
 ## Run the Oriel renderer
@@ -16,7 +16,7 @@ The Oriel renderer is the default (and what the release packages use);
 
 The Oriel frontend lives in [views/](views/) and
 [oriel_monitor.zig](src/oriel_monitor.zig). It includes the summary tiles, system
-information, 60-sample CPU/per-core histories, memory bars, disks, interface
+information, 60-sample CPU/per-core and GPU histories, memory bars, disks, interface
 selection and network graphs, sensors, process filtering/sorting, pause/refresh,
 clipboard actions and confirmed process shutdown. It mounts at most 32 process
 rows while scrolling through the busiest 256. Sampling runs on the existing
@@ -106,6 +106,14 @@ aren't updated or drawn.
   over the last 60 samples, and a row per core with its own history,
   usage and current frequency; package temperature, load average, threads
   running and total.
+- **Graphics** (Linux): one card per adapter, with live GPU load and VRAM and
+  60-sample histories for both. Shows temperature, core/memory clocks, fan,
+  power and PCIe traffic where the driver reports them (PCIe rates refresh
+  every five samples). NVIDIA also lists the
+  eight GPU processes using the most VRAM, with PID and graphics/compute type.
+  AMD reports VRAM and the shared-memory (GTT) pool separately; reported APU
+  power can include the CPU. Turn off **Graphics** in Settings to skip GPU
+  polling. Unsupported readings are omitted or shown as `—`, not zero.
 - **Memory**: used, available, cached, free and swap, as bars.
 - **Disks**: each mounted block device with its size, use and read/write rates.
 - **Network**: download and upload rates mirrored on one graph, peaks and
@@ -160,6 +168,7 @@ The page is the same everywhere; a sampler per OS fills it
 | Disks, I/O rates | ✓ ✓ | ✓ ✓ | ✓, no I/O rates yet |
 | Network | ✓ | ✓ (hardware adapters) | ✓ |
 | Sensors | ✓ (hwmon) | — | — |
+| Graphics | ✓ (NVIDIA NVML; AMD DRM/hwmon; other PCI adapters identified where possible) | — | — |
 | Processes: user, threads, command line | ✓ | ✓ (others' only as admin) | ✓ (root's only as root) |
 | Ending a process | SIGTERM | WM_CLOSE to its windows | SIGTERM |
 
@@ -181,7 +190,8 @@ second with every part shown, each monitor visible on screen:
 How it stays cheap:
 
 - **The sampler** (`sampler.zig`) reads /proc and /sys straight from Zig,
-  no subprocesses: ~1.6 ms a sample. Each process's `/proc/<pid>/stat`
+  no subprocesses (NVIDIA metrics use the installed driver library, loaded
+  at runtime). Each process's `/proc/<pid>/stat`
   stays open and is read again with `pread`; a process's name, command line
   and user (one `statx`) are read once while it lives; the mounts every 15
   samples. Sensors that cost a firmware call (ACPI, WMI) are read every 5th
@@ -199,8 +209,10 @@ How it stays cheap:
 The frontend communicates with the backend strictly through typed Oriel commands via `window.oriel.invoke`:
 
 - **`sample`**: every interval (or on Refresh): CPU (total, per core,
-  frequencies, temperature, load), memory, disks, network, sensors and the
-  busiest processes.
+  frequencies, temperature, load), memory, disks, network, sensors, graphics
+  and the busiest processes. Pass `{ include_gpu: false }` to skip graphics
+  polling. The Linux sampler discovers adapters when GPU sampling starts;
+  restart the app after changing hardware or drivers.
 - **`system_info`**: the static description (host, OS, kernel, board, BIOS), once.
 - **`command_line`**: `{ pid }`: a process's whole command line.
 - **`terminate_process`**: `window.oriel.invoke("terminate_process", { pid })` sends `SIGTERM` politely without running external shell commands.
