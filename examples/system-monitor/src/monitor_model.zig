@@ -117,6 +117,59 @@ pub const Histories = struct {
 };
 pub const Sort = enum { cpu, mem, threads, pid, name };
 pub const Order = struct { field: Sort = .cpu, descending: bool = true };
+
+pub const GpuProcessRow = struct {
+    gpu: *const tm.GpuSample,
+    process: *const tm.GpuProcess,
+};
+
+pub const GpuProcessSelection = struct {
+    len: usize = 0,
+    total: usize = 0,
+    reporting: usize = 0,
+};
+
+pub fn select_gpu_processes(gpus: []const tm.GpuSample, filter: []const u8, order: Order, out: []GpuProcessRow) GpuProcessSelection {
+    var result: GpuProcessSelection = .{};
+    for (gpus) |*gpu| {
+        const processes = gpu.processes orelse continue;
+        result.reporting += 1;
+        result.total += gpu.process_count;
+        const adapter_matches = std.ascii.indexOfIgnoreCase(gpu.name, filter) != null or std.ascii.indexOfIgnoreCase(gpu.id, filter) != null;
+        for (processes) |*process| {
+            if (!adapter_matches and !gpu_process_matches(process.*, filter)) continue;
+            if (result.len == out.len) break;
+            out[result.len] = .{ .gpu = gpu, .process = process };
+            result.len += 1;
+        }
+    }
+    std.mem.sort(GpuProcessRow, out[0..result.len], order, struct {
+        fn less(o: Order, a: GpuProcessRow, b: GpuProcessRow) bool {
+            const x = a.process;
+            const y = b.process;
+            const cmp = switch (o.field) {
+                .pid => std.math.order(x.pid, y.pid),
+                .name => std.ascii.orderIgnoreCase(x.name, y.name),
+                else => blk: {
+                    if ((x.memory_bytes == null) != (y.memory_bytes == null)) return x.memory_bytes != null;
+                    break :blk std.math.order(x.memory_bytes orelse 0, y.memory_bytes orelse 0);
+                },
+            };
+            if (cmp != .eq) return cmp == if (o.descending) std.math.Order.gt else .lt;
+            if (x.pid != y.pid) return x.pid < y.pid;
+            return std.mem.lessThan(u8, a.gpu.id, b.gpu.id);
+        }
+    }.less);
+    return result;
+}
+
+fn gpu_process_matches(process: tm.GpuProcess, filter: []const u8) bool {
+    if (std.ascii.indexOfIgnoreCase(process.name, filter) != null or std.ascii.indexOfIgnoreCase(process.executable, filter) != null) return true;
+    var buf: [10]u8 = undefined;
+    const pid = std.fmt.bufPrint(&buf, "{d}", .{process.pid}) catch unreachable;
+    return std.mem.startsWith(u8, pid, filter);
+}
+
 pub const TreeInfo = struct { depth: u8 = 0, continuation: u64 = 0, last: bool = true };
 const TreeFrame = struct { index: usize, info: TreeInfo };
 
@@ -256,6 +309,30 @@ test "GPU histories stay with each device and unavailable data makes gaps" {
     try std.testing.expect(std.math.isNan(ah.utilization.at(1)));
     try std.testing.expectEqual(@as(f64, 0), ah.utilization.at(2));
     try std.testing.expectEqual(@as(f64, 50), h.get("b").?.vram.at(2));
+}
+
+test "GPU processes retain device identity and sort unknown VRAM after real values" {
+    var first = [_]tm.GpuProcess{
+        .{ .pid = 17, .name = "Renderer", .executable = "/opt/studio/bin/renderer", .memory_bytes = 64, .kind = .graphics },
+        .{ .pid = 19, .name = "Worker", .memory_bytes = null, .kind = .compute },
+    };
+    var second = [_]tm.GpuProcess{.{ .pid = 17, .name = "Renderer", .memory_bytes = 0, .kind = .both }};
+    const gpus = [_]tm.GpuSample{
+        .{ .id = "01:00.0", .name = "GPU A", .processes = &first, .process_count = first.len },
+        .{ .id = "02:00.0", .name = "GPU B", .processes = &second, .process_count = second.len },
+        .{ .id = "03:00.0", .name = "Unsupported" },
+    };
+    var out: [3]GpuProcessRow = undefined;
+    const selected = select_gpu_processes(&gpus, "", .{ .field = .mem, .descending = false }, &out);
+    try std.testing.expectEqual(GpuProcessSelection{ .len = 3, .total = 3, .reporting = 2 }, selected);
+    try std.testing.expectEqualStrings("GPU B", out[0].gpu.name);
+    try std.testing.expectEqualStrings("GPU A", out[1].gpu.name);
+    try std.testing.expectEqual(@as(?u64, null), out[2].process.memory_bytes);
+    try std.testing.expectEqual(@as(usize, 2), select_gpu_processes(&gpus, "17", .{ .field = .pid }, &out).len);
+    try std.testing.expectEqual(@as(usize, 1), select_gpu_processes(&gpus, "gpu b", .{ .field = .name }, &out).len);
+    try std.testing.expectEqualStrings("GPU B", out[0].gpu.name);
+    try std.testing.expectEqual(@as(usize, 1), select_gpu_processes(&gpus, "/OPT/STUDIO", .{ .field = .name }, &out).len);
+    try std.testing.expectEqualStrings("/opt/studio/bin/renderer", out[0].process.executable);
 }
 
 test "selection filters before stable deterministic sorting" {

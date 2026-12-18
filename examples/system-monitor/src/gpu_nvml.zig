@@ -26,8 +26,7 @@ const Process = extern struct {
     compute_instance: c_uint,
 };
 const Processes = *const fn (Handle, *c_uint, [*]Process) callconv(.c) Status;
-const process_capacity = 256;
-const displayed_processes = 8;
+const process_capacity = tm.max_gpu_processes_per_device / 2;
 
 pub const PcieRates = struct { rx_bps: ?u64 = null, tx_bps: ?u64 = null };
 
@@ -141,7 +140,7 @@ pub const Nvml = struct {
         if (g == null and c == null) return;
         var rows: [2 * process_capacity]tm.GpuProcess = undefined;
         const len = merge_processes(g orelse &.{}, c orelse &.{}, &rows);
-        result.processes = try arena.dupe(tm.GpuProcess, rows[0..@min(len, displayed_processes)]);
+        result.processes = try arena.dupe(tm.GpuProcess, rows[0..len]);
         result.process_count = len;
     }
 };

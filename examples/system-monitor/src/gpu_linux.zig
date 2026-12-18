@@ -104,7 +104,7 @@ pub const Sampler = struct {
         return false;
     }
 
-    pub fn sample(s: *Sampler, io: Io, arena: std.mem.Allocator, procs: []const tm.ProcessRow) ![]tm.GpuSample {
+    pub fn sample(s: *Sampler, io: Io, arena: std.mem.Allocator, procs: []const tm.ProcessRow, include_processes: bool) ![]tm.GpuSample {
         const rows = try arena.alloc(tm.GpuSample, s.count);
         const refresh_pcie = s.pcie_tick == 0;
         s.pcie_tick = (s.pcie_tick + 1) % pcie_every;
@@ -117,13 +117,15 @@ pub const Sampler = struct {
                 .nvidia => |handle| {
                     const api = s.nvidia.?;
                     api.sample(handle, row);
-                    try api.sample_processes(handle, arena, row);
+                    if (include_processes) try api.sample_processes(handle, arena, row);
                     if (refresh_pcie) d.pcie = api.pcie_rates(handle);
                     row.pcie_rx_bps = d.pcie.rx_bps;
                     row.pcie_tx_bps = d.pcie.tx_bps;
                     if (row.processes) |list| for (list) |*gpu_proc| {
                         for (procs) |proc| if (proc.pid == gpu_proc.pid) {
-                            gpu_proc.name = proc.name; // already owned by the sample arena
+                            // Both strings are already owned by this sample's arena.
+                            gpu_proc.name = proc.name;
+                            gpu_proc.executable = proc.executable;
                             break;
                         };
                     };
@@ -298,7 +300,7 @@ fn sample_allocations(gpa: std.mem.Allocator) !void {
     s.devices[0] = .{ .source = .{ .drm = .{ .amd = false } } };
     s.devices[0].id[0] = '0';
     write_name(&s.devices[0], "GPU test fixture");
-    const rows = try s.sample(std.testing.io, arena.allocator(), &.{});
+    const rows = try s.sample(std.testing.io, arena.allocator(), &.{}, false);
     try std.testing.expectEqualStrings("GPU test fixture", rows[0].name);
 }
 

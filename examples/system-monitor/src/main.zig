@@ -29,7 +29,12 @@ pub const Commands = struct {
     /// Samples live CPU (per core), memory, disks, network, sensors, GPUs and the
     /// busiest processes; those matching the page's `filter` first, so an
     /// idle one it searches for is among the rows sent.
-    pub fn sample(gpa: std.mem.Allocator, actual_io: std.Io, args: struct { filter: []const u8 = "", application_id: u64 = 0, include_gpu: bool = true }) !sampler_mod.SystemSample {
+    pub fn sample(gpa: std.mem.Allocator, actual_io: std.Io, args: struct {
+        filter: []const u8 = "",
+        application_id: u64 = 0,
+        include_gpu: bool = true,
+        include_gpu_processes: bool = true,
+    }) !sampler_mod.SystemSample {
         sampler_lock.lockUncancelable(actual_io);
         defer sampler_lock.unlock(actual_io);
         if (!sampler_initialized) {
@@ -42,7 +47,7 @@ pub const Commands = struct {
         defer if (@hasField(sampler_mod.Sampler, "application_id")) {
             sampler.application_id = 0;
         };
-        if (@hasDecl(sampler_mod.Sampler, "sample_with_options")) return sampler.sample_with_options(actual_io, gpa, args.include_gpu);
+        if (@hasDecl(sampler_mod.Sampler, "sample_with_options")) return sampler.sample_with_options(actual_io, gpa, args.include_gpu, args.include_gpu_processes);
         return sampler.sample(actual_io, gpa);
     }
 

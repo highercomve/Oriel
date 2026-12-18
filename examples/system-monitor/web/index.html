@@ -196,6 +196,7 @@
         <div class="application-switch sort-group" role="group" aria-label="Process view">
           <button class="btn-toggle active" id="view-applications">Applications</button>
           <button class="btn-toggle" id="view-processes">All processes</button>
+          <button class="btn-toggle hidden" id="view-gpu">GPU processes</button>
           <span class="table-hint" id="view-description">Combined CPU and summed RSS, including helpers.</span>
         </div>
         <!-- Toolbar -->
@@ -243,7 +244,7 @@
           </div>
 
           <div class="table-container">
-            <div class="table-header">
+            <div class="table-header" id="cpu-process-header">
               <div class="col-pid" id="pid-heading">PID</div>
               <div class="col-name">Name</div>
               <div class="col-user">User</div>
@@ -254,13 +255,21 @@
               <div class="col-cmd">Command line</div>
               <div class="col-actions">Actions</div>
             </div>
+            <div class="table-header hidden" id="gpu-process-header">
+              <div class="col-pid">PID</div>
+              <div class="col-name">Program</div>
+              <div class="col-user">GPU</div>
+              <div class="col-state">Type</div>
+              <div class="col-mem">VRAM</div>
+              <div class="col-actions"></div>
+            </div>
             <div class="table-scroll" id="table-scroll">
               <div class="table-body" id="proc-tbody">
                 <!-- Dynamically populated rows -->
               </div>
               <div class="empty-state hidden" id="empty-state">
-                <div class="empty-title">No matching processes found</div>
-                <div class="empty-hint">Try adjusting your search filter.</div>
+                <div class="empty-title" id="process-empty-title">No matching processes found</div>
+                <div class="empty-hint" id="process-empty-hint">Try adjusting your search filter.</div>
               </div>
             </div>
           </div>

@@ -57,6 +57,8 @@
   let sortAscending = false;
   let filterText = "";
   let applicationView = settings.applicationsView;
+  let gpuView = false;
+  const gpuOrder = { key: "mem", ascending: false };
   let applicationId = "0";
   let applicationName = "";
   let resamplePending = false;
@@ -100,7 +102,6 @@
   const elPauseLabel = $("pause-label");
   const elBtnRefresh = $("btn-refresh");
   const elBtnSortDir = $("btn-sort-dir");
-  const elSortDirIcon = $("sort-dir-icon");
   const elKillModal = $("kill-modal");
   const elKillProcName = $("kill-proc-name");
   const elKillProcPid = $("kill-proc-pid");
@@ -329,7 +330,10 @@
     try {
       // The filter goes along: matching processes are sent even when idle
       // (only the busiest rows reach the page otherwise).
-      const sample = await window.oriel.invoke("sample", { filter: filterText.trim(), application_id: applicationId, include_gpu: settings.show.gpu });
+      const sample = await window.oriel.invoke("sample", {
+        filter: gpuView ? "" : filterText.trim(), application_id: applicationId,
+        include_gpu: settings.show.gpu || gpuView, include_gpu_processes: gpuView,
+      });
       if (!sample) return;
 
       lastSampleData = sample;
@@ -519,12 +523,12 @@
         card.innerHTML = '<div class="panel-header"><span class="gpu-name"></span><span class="gpu-address"></span></div>' +
           '<div class="gpu-legend"><span class="gpu-load"></span><span class="gpu-vram"></span></div>' +
           '<div class="net-chart gpu-chart"><canvas width="320" height="76" aria-label="GPU load and VRAM history"></canvas></div>' +
-          '<div class="gpu-metrics"></div><pre class="gpu-processes"></pre>';
+          '<div class="gpu-metrics"></div>';
         list.appendChild(card);
         return {
           name: card.querySelector(".gpu-name"), address: card.querySelector(".gpu-address"),
           load: card.querySelector(".gpu-load"), vram: card.querySelector(".gpu-vram"),
-          metrics: card.querySelector(".gpu-metrics"), processes: card.querySelector(".gpu-processes"),
+          metrics: card.querySelector(".gpu-metrics"),
           canvas: card.querySelector("canvas"),
         };
       });
@@ -547,16 +551,6 @@
       if (gpu.pcie_rx_bps != null) metrics.push(`PCIe RX ${formatRate(gpu.pcie_rx_bps)}`);
       if (gpu.pcie_tx_bps != null) metrics.push(`PCIe TX ${formatRate(gpu.pcie_tx_bps)}`);
       setText(card.metrics, metrics.join(" · "));
-      const processes = gpu.processes;
-      setClass(card.processes, "hidden", processes == null);
-      if (processes != null) {
-        const rows = processes.map((p) => {
-          const kind = p.kind === "both" ? "G+C" : p.kind === "compute" ? "C" : "G";
-          const bytes = p.memory_bytes == null ? "—" : formatBytes(p.memory_bytes);
-          return `${String(p.pid).padStart(8)}  ${kind.padStart(3)}  ${bytes.padStart(9)}  ${p.name.replace(/[\r\n]/g, " ")}`;
-        });
-        setText(card.processes, rows.length ? [`GPU processes · ${rows.length} of ${gpu.process_count} by VRAM`, ...rows].join("\n") : "No active GPU processes");
-      }
       fitCanvas(card.canvas);
       drawGpu(card.canvas, gpuHistory.get(gpu.id));
     });
@@ -741,11 +735,41 @@
     });
   }
 
+  function renderGpuTable(sample) {
+    const adapters = (sample.gpus || []).filter((gpu) => Array.isArray(gpu.processes));
+    const total = adapters.reduce((sum, gpu) => sum + gpu.process_count, 0);
+    const q = filterText.trim().toLowerCase();
+    const rows = [];
+    for (const gpu of adapters) {
+      const matchesAdapter = gpu.name.toLowerCase().includes(q) || gpu.id.toLowerCase().includes(q);
+      for (const proc of gpu.processes) {
+        if (matchesAdapter || proc.name.toLowerCase().includes(q) || proc.executable?.toLowerCase().includes(q) || String(proc.pid).startsWith(q)) {
+          rows.push({ ...proc, _gpu: gpu });
+        }
+      }
+    }
+    rows.sort((a, b) => {
+      let diff;
+      if (gpuOrder.key === "mem") {
+        if ((a.memory_bytes == null) !== (b.memory_bytes == null)) return a.memory_bytes == null ? 1 : -1;
+        diff = (a.memory_bytes ?? 0) - (b.memory_bytes ?? 0);
+      } else if (gpuOrder.key === "name") diff = a.name.toLowerCase().localeCompare(b.name.toLowerCase());
+      else diff = a.pid - b.pid;
+      return (gpuOrder.ascending ? diff : -diff) || a.pid - b.pid || a._gpu.id.localeCompare(b._gpu.id);
+    });
+    const emptyTitle = !sample.gpu_processes_sampled ? "Waiting for GPU process data…"
+      : !adapters.length ? "No GPU driver reported a process list."
+      : !total ? "No GPU processes are active on the reporting adapters."
+      : "No GPU processes match your filter.";
+    setTableRows(rows, total, emptyTitle, total && q ? "Try adjusting your search filter." : "");
+  }
+
   function renderTable() {
     if (!lastSampleData || !lastSampleData.processes) return;
 
     if (!lastSampleData.applications_supported) applicationView = false;
     updateApplicationView();
+    if (gpuView) return renderGpuTable(lastSampleData);
     let rows = applicationView
       ? (lastSampleData.applications || []).map((r) => ({ ...r, _application: true }))
       : lastSampleData.processes.filter((r) => applicationId === "0" || String(r.application_id) === applicationId);
@@ -780,9 +804,17 @@
     });
 
     const total = applicationView ? lastSampleData.total_applications : applicationId === "0" ? lastSampleData.total_processes : lastSampleData.application_process_count;
+    setTableRows(!applicationView && applicationId !== "0" ? processTree(rows) : rows, total, "No matching processes found", "Try adjusting your search filter.");
+  }
+
+  function setTableRows(rows, total, emptyTitle, emptyHint) {
     setText(elCountBadge, `${rows.length} of ${total}`);
-    viewRows = !applicationView && applicationId !== "0" ? processTree(rows) : rows;
+    viewRows = rows;
     setClass(elEmptyState, "hidden", rows.length > 0);
+    if (!rows.length) {
+      setText($("process-empty-title"), emptyTitle);
+      setText($("process-empty-hint"), emptyHint);
+    }
     // The list is as tall as all its rows; only the ones in view exist.
     const height = `${rows.length * ROW_H}px`;
     if (elProcTbody.style.height !== height) elProcTbody.style.height = height;
@@ -790,26 +822,41 @@
   }
 
   function updateApplicationView() {
-    setClass($("sec-proc"), "application-view", applicationView);
-    setClass($("sec-proc"), "process-tree", !applicationView && applicationId !== "0");
+    const apps = applicationView && !gpuView;
+    setClass($("sec-proc"), "application-view", apps);
+    setClass($("sec-proc"), "process-tree", !apps && !gpuView && applicationId !== "0");
+    setClass($("sec-proc"), "gpu-view", gpuView);
+    setClass($("cpu-process-header"), "hidden", gpuView);
+    setClass($("gpu-process-header"), "hidden", !gpuView);
     setClass($("view-applications"), "hidden", !lastSampleData.applications_supported);
-    setClass($("view-applications"), "active", applicationView);
-    setClass($("view-processes"), "active", !applicationView && applicationId === "0");
-    setText($("process-view-title"), applicationView ? "Applications" : applicationId === "0" ? "Processes" : `Processes · ${applicationName}`);
-    setText($("pid-heading"), applicationView ? "Processes" : "PID");
-    setText(document.querySelector('[data-sort="pid"]'), applicationView ? "Count" : "PID");
-    setText($("table-hint"), applicationView ? "Summed RSS includes shared pages" : "Process actions affect one process (confirmed first)");
-    setText($("view-description"), applicationView ? "Combined CPU and summed RSS, including helpers." : applicationId === "0" ? "All individual processes, including background programs." : "App process tree · Sort applies to siblings.");
-    const placeholder = applicationView ? "Filter by application or user…" : "Filter by name, user, command or pid…";
+    for (const [id, on] of [["view-applications", apps], ["view-processes", !apps && !gpuView && applicationId === "0"], ["view-gpu", gpuView]]) {
+      const button = $(id);
+      setClass(button, "active", on);
+      if (button.getAttribute("aria-pressed") !== String(on)) button.setAttribute("aria-pressed", String(on));
+    }
+    setText($("process-view-title"), gpuView ? "GPU processes" : apps ? "Applications" : applicationId === "0" ? "Processes" : `Processes · ${applicationName}`);
+    setText($("pid-heading"), apps ? "Processes" : "PID");
+    setText(document.querySelector('[data-sort="pid"]'), apps ? "Count" : "PID");
+    setText(document.querySelector('[data-sort="mem"]'), gpuView ? "VRAM" : "Memory");
+    setText($("sort-dir-icon"), (gpuView ? gpuOrder.ascending : sortAscending) ? "▲" : "▼");
+    for (const button of document.querySelectorAll(".toolbar [data-sort]")) {
+      setClass(button, "hidden", gpuView && ["cpu", "threads"].includes(button.dataset.sort));
+      setClass(button, "active", button.dataset.sort === (gpuView ? gpuOrder.key : currentSortKey));
+    }
+    setText($("table-hint"), gpuView ? "One row per process and reporting GPU" : apps ? "Summed RSS includes shared pages" : "Process actions affect one process (confirmed first)");
+    setText($("view-description"), gpuView ? "Graphics and compute processes reported by the driver." : apps ? "Combined CPU and summed RSS, including helpers." : applicationId === "0" ? "All individual processes, including background programs." : "App process tree · Sort applies to siblings.");
+    const placeholder = gpuView ? "Filter by name, path, GPU or PID…" : apps ? "Filter by application or user…" : "Filter by name, user, command or pid…";
     if (elSearchInput.placeholder !== placeholder) elSearchInput.placeholder = placeholder;
   }
 
-  function setApplicationView(applications, app = null) {
+  function setApplicationView(applications, app = null, gpu = false) {
     hideContextMenu();
-    applicationView = applications;
+    clearTimeout(filterSampleTimer);
+    gpuView = gpu;
+    if (!gpuView) applicationView = applications;
     applicationId = app ? String(app.id) : "0";
     applicationName = app?.name || "";
-    if (!app) { settings.applicationsView = applications; saveSettings(); }
+    if (!app && !gpuView) { settings.applicationsView = applications; saveSettings(); }
     filterText = "";
     elSearchInput.value = "";
     setClass(elSearchClear, "hidden", true);
@@ -820,6 +867,7 @@
 
   $("view-applications").onclick = () => setApplicationView(true);
   $("view-processes").onclick = () => setApplicationView(false);
+  $("view-gpu").onclick = () => setApplicationView(false, null, true);
 
   function processTree(rows) {
     const byPid = new Map(rows.map((row) => [row.pid, row]));
@@ -895,9 +943,18 @@
   /** A row's cells to a process: only the text that changed is touched. */
   function fillRow(row, r) {
     row.proc = r;
+    if (r._gpu) {
+      setText(row.cells.pid, String(r.pid));
+      setText(row.nameText, r.name || "Unknown process");
+      setText(row.pathText, r.executable || "Executable path unavailable");
+      setText(row.cells.user, `${r._gpu.name} · ${r._gpu.id}`);
+      setText(row.cells.state, r.kind === "both" ? "Graphics + compute" : r.kind === "compute" ? "Compute" : "Graphics");
+      setText(row.cells.mem, r.memory_bytes == null ? "—" : formatBytes(r.memory_bytes));
+      return;
+    }
     setText(row.cells.pid, String(r._application ? r.process_count : r.pid));
     setText(row.btnKill, r._application ? "Show processes" : closeLabel);
-    setText(row.cells.name, r._treeName || r.name || "unknown");
+    setText(row.nameText, r._treeName || r.name || "unknown");
     setText(row.cells.user, r.user || "");
     setText(row.cells.state, r.state || "?");
     setText(row.cells.threads, String(r.threads || 1));
@@ -916,14 +973,16 @@
     row.el.className = "table-row";
     // Right-click context menu with submenus
     row.el.oncontextmenu = (e) => {
-      if (row.proc?._application) { e.preventDefault(); return; }
+      if (row.proc?._application || row.proc?._gpu) { e.preventDefault(); return; }
       if (row.proc) showContextMenu(e, row.proc);
     };
     // Tooltips name the row's current process. Set on hover, not on every
     // sample: an attribute change restyles its element.
     row.el.onmouseenter = () => {
       if (!row.proc) return;
-      row.cells.name.title = row.proc.name || "";
+      row.cells.name.title = row.proc.executable || row.proc.name || "";
+      row.cells.user.title = row.proc._gpu ? `${row.proc._gpu.name} · ${row.proc._gpu.id}` : "";
+      if (row.proc._gpu) return;
       row.cells.cmd.title = row.proc.command || "";
       row.btnKill.title = row.proc._application ? `Show processes for ${row.proc.name}` : `${closeLabel === "Close…" ? "Ask to close" : "Send SIGTERM to"} ${row.proc.name} (${row.proc.pid})`;
     };
@@ -933,22 +992,27 @@
       row.cells[key] = cell;
       row.el.appendChild(cell);
     }
+    row.nameText = document.createElement("span");
+    row.nameText.className = "process-name-text";
+    row.pathText = document.createElement("span");
+    row.pathText.className = "gpu-path";
+    row.cells.name.append(row.nameText, row.pathText);
     const elActions = document.createElement("div");
     elActions.className = "col-actions";
 
     // Terminate Button
     row.btnKill = document.createElement("button");
-    row.btnKill.className = "row-btn btn-kill-row";
+    row.btnKill.className = "row-btn btn-kill-row cpu-row-action";
     row.btnKill.textContent = closeLabel;
     row.btnKill.onclick = (e) => {
       e.stopPropagation();
       if (row.proc?._application) setApplicationView(false, row.proc);
-      else if (row.proc) openKillModal(row.proc.pid, row.proc.name);
+      else if (row.proc && !row.proc._gpu) openKillModal(row.proc.pid, row.proc.name);
     };
 
     // Copy Name Button
     const btnCopy = document.createElement("button");
-    btnCopy.className = "row-btn";
+    btnCopy.className = "row-btn cpu-row-action";
     btnCopy.textContent = "Copy";
     btnCopy.title = "Copy process name";
     btnCopy.onclick = (e) => {
@@ -956,8 +1020,30 @@
       if (row.proc) copyText(row.proc.name, "process name");
     };
 
-    elActions.appendChild(row.btnKill);
-    elActions.appendChild(btnCopy);
+    const gpuCopy = (caption, title, run) => {
+      const button = document.createElement("button");
+      button.className = "row-btn gpu-copy-action";
+      button.textContent = caption;
+      button.title = title;
+      button.setAttribute("aria-label", title);
+      button.onclick = (e) => {
+        e.stopPropagation();
+        if (row.proc?._gpu) run(row.proc);
+      };
+      return button;
+    };
+    const copyPath = gpuCopy("Copy path", "Copy executable path", (p) => {
+      if (p.executable) copyText(p.executable, "executable path");
+      else setText(elFooterStatus, "Executable path unavailable; nothing copied.");
+    });
+    const copyCommand = gpuCopy("Copy command", "Copy full command line", async (p) => {
+      try {
+        const command = await window.oriel.invoke("command_line", { pid: p.pid });
+        if (command) { await copyText(command, "command line"); return; }
+      } catch (_) {}
+      setText(elFooterStatus, "Command line unavailable; nothing copied.");
+    });
+    elActions.append(row.btnKill, btnCopy, copyPath, copyCommand);
     row.el.appendChild(elActions);
     return row;
   }
@@ -965,7 +1051,7 @@
   // Settings: the parts shown, and the sampling interval.
   function updateProcessFill() {
     const others = SECTIONS.some((s) => s.key !== "proc" && s.key !== "tiles" && !$(s.el).classList.contains("hidden"));
-    setClass($("sec-proc"), "fill", !others);
+    setClass($("sec-proc"), "processes-only", !others);
   }
 
   function applySettings() {
@@ -1238,7 +1324,7 @@
     }
     renderTable();
     clearTimeout(filterSampleTimer);
-    filterSampleTimer = setTimeout(performSample, 250);
+    if (!gpuView) filterSampleTimer = setTimeout(performSample, 250);
   };
 
   elSearchClear.onclick = () => {
@@ -1252,16 +1338,15 @@
   // Sort toggles
   document.querySelectorAll(".toolbar .sort-group .btn-toggle").forEach((btn) => {
     btn.onclick = () => {
-      document.querySelectorAll(".toolbar .sort-group .btn-toggle").forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
-      currentSortKey = btn.dataset.sort;
+      if (gpuView) gpuOrder.key = btn.dataset.sort;
+      else currentSortKey = btn.dataset.sort;
       renderTable();
     };
   });
 
   elBtnSortDir.onclick = () => {
-    sortAscending = !sortAscending;
-    elSortDirIcon.textContent = sortAscending ? "▲" : "▼";
+    if (gpuView) gpuOrder.ascending = !gpuOrder.ascending;
+    else sortAscending = !sortAscending;
     renderTable();
   };
 
@@ -1365,6 +1450,7 @@
         const meta = await window.oriel.invoke("get_meta");
         if (meta) {
           if (meta.os === "windows") useWindowsWording();
+          setClass($("view-gpu"), "hidden", meta.os !== "linux");
           if (meta.os !== "linux") { unavailable.add("gpu"); applySettings(); }
           elEngineBadge.textContent = meta.native_ui ? "native_ui" : "WebView";
           if (!meta.native_ui) {

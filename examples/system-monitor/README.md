@@ -109,11 +109,15 @@ aren't updated or drawn.
 - **Graphics** (Linux): one card per adapter, with live GPU load and VRAM and
   60-sample histories for both. Shows temperature, core/memory clocks, fan,
   power and PCIe traffic where the driver reports them (PCIe rates refresh
-  every five samples). NVIDIA also lists the
-  eight GPU processes using the most VRAM, with PID and graphics/compute type.
-  AMD reports VRAM and the shared-memory (GTT) pool separately; reported APU
-  power can include the CPU. Turn off **Graphics** in Settings to skip GPU
-  polling. Unsupported readings are omitted or shown as `—`, not zero.
+  every five samples). AMD reports VRAM and the shared-memory (GTT) pool
+  separately; reported APU power can include the CPU. Unsupported readings
+  are omitted or shown as `—`, not zero.
+- **GPU processes** (Linux): a tab beside **Applications** and **All processes**.
+  Lists driver-reported processes with PID, name, executable path, adapter,
+  graphics/compute type and VRAM usage. Filter by name, path, PID or adapter;
+  sort by VRAM, PID or name. Copy the full path or command line when available.
+  This tab is read-only and currently uses NVIDIA NVML. Turn
+  off **Graphics** in Settings and leave the tab to skip GPU polling.
 - **Memory**: used, available, cached, free and swap, as bars.
 - **Disks**: each mounted block device with its size, use and read/write rates.
 - **Network**: download and upload rates mirrored on one graph, peaks and
@@ -211,8 +215,10 @@ The frontend communicates with the backend strictly through typed Oriel commands
 - **`sample`**: every interval (or on Refresh): CPU (total, per core,
   frequencies, temperature, load), memory, disks, network, sensors, graphics
   and the busiest processes. Pass `{ include_gpu: false }` to skip graphics
-  polling. The Linux sampler discovers adapters when GPU sampling starts;
-  restart the app after changing hardware or drivers.
+  polling, or `{ include_gpu_processes: false }` to skip per-process GPU
+  queries while keeping the adapter metrics. The Linux sampler discovers
+  adapters when GPU sampling starts; restart the app after changing hardware
+  or drivers.
 - **`system_info`**: the static description (host, OS, kernel, board, BIOS), once.
 - **`command_line`**: `{ pid }`: a process's whole command line.
 - **`terminate_process`**: `window.oriel.invoke("terminate_process", { pid })` sends `SIGTERM` politely without running external shell commands.

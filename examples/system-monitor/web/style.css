@@ -722,13 +722,14 @@ canvas {
 .proc-section {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   gap: 14px;
   /* At least 460px; what's left of a tall window (fullscreen) too. */
   flex: 1 0 460px;
   min-height: 460px;
 }
 
-.proc-section.fill {
+.proc-section.processes-only {
   height: auto;
   flex: 1 1 0;
   min-height: 280px;
@@ -866,21 +867,13 @@ canvas {
   font-weight: 600;
 }
 
-.gpu-address, .gpu-processes { font: 11px/16px var(--font-mono); }
+.gpu-address { font: 11px/16px var(--font-mono); }
 .gpu-address, .gpu-metrics { color: var(--text-muted); }
 .gpu-metrics { font-size: 11px; }
 .gpu-legend { display: flex; flex-wrap: wrap; gap: 8px; font: 12px var(--font-mono); }
 .gpu-load { color: #39c5bb; }
 .gpu-vram { color: #58a6ff; }
 .gpu-chart { height: 76px; }
-.gpu-processes {
-  margin: 0;
-  color: var(--text-main);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: pre;
-}
-
 /* System */
 .kv-grid {
   display: grid;
@@ -1413,5 +1406,26 @@ canvas {
 .application-view .col-name { flex:1; width:auto; }
 .application-view .col-actions { width:170px; }
 .application-view .row-btn { white-space:nowrap; flex-shrink:0; }
+
+.gpu-path, .gpu-copy-action { display: none; }
+.gpu-view .col-cpu, .gpu-view .col-threads, .gpu-view .col-cmd, .gpu-view .cpu-row-action { display: none; }
+.gpu-view .gpu-path, .gpu-view .gpu-copy-action { display: block; }
+.gpu-view .col-pid { width: 74px; }
+.gpu-view .col-name { flex: 1; width: auto; line-height: 14px; }
+.gpu-view .col-user { display: block; width: 200px; padding-right: 12px; }
+.gpu-view .col-state { width: 122px; text-align: left; }
+.gpu-view .col-mem { width: 90px; }
+.gpu-view .col-actions { width: 148px; }
+.gpu-view .table-row .col-mem { color: #58a6ff; }
+.gpu-path { color: var(--text-muted); font: 10px/13px var(--font-mono); overflow: hidden; text-overflow: ellipsis; }
+.gpu-copy-action { white-space: nowrap; }
+@media (max-width: 750px) {
+  .gpu-view .col-pid { width: 57px; }
+  .gpu-view .col-user { width: 19%; }
+  .gpu-view .col-state { width: 15%; }
+  .gpu-view .col-mem { width: 55px; }
+  .gpu-view .col-actions { width: 124px; }
+  .gpu-view .row-btn { padding-inline: 3px; margin-left: 0; }
+}
 .process-tree .col-name { white-space:pre; font-family:var(--font-mono); }
 .application-switch .table-hint { margin-left:8px; }

@@ -125,6 +125,7 @@
       <row id="view-switch" gap="8" align="center">
         <control id="view-applications" value="Applications" label="Show applications" width="112" height="30" font-size="12" color="#f0f6fc" background="#1f6feb" radius="6" />
         <control id="view-processes" value="All processes" label="Show all processes" width="112" height="30" font-size="12" color="#8b949e" background="#21262d" radius="6" />
+        <control id="view-gpu" value="GPU processes" label="Show GPU processes" width="112" height="30" font-size="12" color="#8b949e" background="#21262d" radius="6" display="none" />
         <text id="view-description" font-size="11" color="#8b949e" shrink="1" min-width="0">Combined CPU and summed RSS for each app, including helpers.</text>
       </row>
       <row id="toolbar" align="center" gap="8" padding="8,12,8,12" background="#161b22" border-width="1" border-color="#30363d" radius="8">
@@ -173,6 +174,15 @@
           <text font-size="11" color="#8b949e" width="110">Memory (RSS)</text>
           <view width="110" />
         </row>
+        <row id="gpu-process-header" height="32" align="center" padding="0,16,0,16" background="#1f242c" border-bottom="1" border-color="#30363d" display="none">
+          <text font-size="11" color="#8b949e" width="74" shrink="0">PID</text>
+          <text font-size="11" color="#8b949e" grow="1" basis="0" min-width="0">Program</text>
+          <text font-size="11" color="#8b949e" width="180" shrink="0">GPU</text>
+          <text font-size="11" color="#8b949e" width="122" shrink="0">Type</text>
+          <text font-size="11" color="#8b949e" width="90" shrink="0">VRAM</text>
+          <view width="142" shrink="0" />
+        </row>
+        <text id="gpu-process-empty" display="none" padding="12,16,12,16" font-size="12" color="#8b949e">Waiting for GPU process data…</text>
         <column id="proc-scroll" scroll="true" clip="true" grow="1" basis="0" min-height="0">
           <view id="before" height="0" />
           <column id="rows" />

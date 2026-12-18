@@ -12,6 +12,7 @@ const Row = ui.View(@embedFile("process.oriel"));
 const AppRow = ui.View(@embedFile("application.oriel"));
 const Disk = ui.View(@embedFile("disk.oriel"));
 const Gpu = ui.View(@embedFile("gpu.oriel"));
+const GpuRow = ui.View(@embedFile("gpu_process.oriel"));
 const Settings = ui.View(@embedFile("settings.oriel"));
 const Actions = ui.View(@embedFile("actions.oriel"));
 const Confirm = ui.View(@embedFile("confirm.oriel"));
@@ -24,6 +25,9 @@ const disk_base: i64 = 20000;
 const app_rows_base: i64 = 30000;
 const gpu_base: i64 = 40000;
 const gpu_template: i64 = 17000;
+const gpu_row_template: i64 = 18000;
+const gpu_rows_base: i64 = 41000;
+const gpu_row_stride: i64 = 16;
 const row_capacity = 96;
 const row_height = 34;
 const sample_request = 1;
@@ -54,6 +58,9 @@ const State = struct {
     selected_len: usize = 0,
     tree_info: [tm.max_rows]model.TreeInfo = @splat(.{}),
     applications_view: bool = true,
+    gpu_view: bool = false,
+    gpu_order: model.Order = .{ .field = .mem },
+    selected_gpu: [tm.max_gpus * tm.max_gpu_processes_per_device]model.GpuProcessRow = undefined,
     selected_apps: [tm.max_rows]tm.ApplicationRow = undefined,
     application_id: u64 = 0,
     application_name: [256]u8 = undefined,
@@ -122,7 +129,7 @@ fn boot(e: *ui.Engine) !void {
     s.program = .init(e.gpa);
     s.action_arena = .init(e.gpa);
     s.initialized = true;
-    inline for (.{ .{ Shell, 10000 }, .{ Row, 11000 }, .{ AppRow, 16000 }, .{ Disk, 12000 }, .{ Settings, 13000 }, .{ Actions, 14000 }, .{ Confirm, 15000 }, .{ Gpu, gpu_template } }) |v| try v[0].prepare(&e.tree, v[1]);
+    inline for (.{ .{ Shell, 10000 }, .{ Row, 11000 }, .{ AppRow, 16000 }, .{ Disk, 12000 }, .{ Settings, 13000 }, .{ Actions, 14000 }, .{ Confirm, 15000 }, .{ Gpu, gpu_template }, .{ GpuRow, gpu_row_template } }) |v| try v[0].prepare(&e.tree, v[1]);
     _ = try Shell.mount(&e.tree, root_id, 10000, &.{});
     e.tree.root = e.tree.get(root_id);
     load_settings(e) catch |err| std.log.warn("monitor settings: {s}", .{@errorName(err)});
@@ -234,7 +241,12 @@ fn request_sample(e: *ui.Engine) !void {
     }
     s.in_flight = true;
     errdefer s.in_flight = false;
-    try ui.invoke(e, sample_request, "sample", .{ .filter = s.filter[0..s.filter_len], .application_id = s.application_id, .include_gpu = s.settings.show_gpu });
+    try ui.invoke(e, sample_request, "sample", .{
+        .filter = if (s.gpu_view) "" else s.filter[0..s.filter_len],
+        .application_id = s.application_id,
+        .include_gpu = s.settings.show_gpu or s.gpu_view,
+        .include_gpu_processes = s.gpu_view,
+    });
 }
 fn timer(e: *ui.Engine, id: u32) !void {
     if (id == s.notification_timer) {
@@ -256,6 +268,7 @@ fn resolved(e: *ui.Engine, id: u32, ok: bool, json: []const u8) !void {
             };
             if (ok) {
                 const sample = try std.json.parseFromSlice(tm.SystemSample, e.gpa, json, .{ .allocate = .alloc_always });
+                s.selected_len = 0; // Row selections borrow from the preceding sample.
                 if (s.sample) |old| old.deinit();
                 s.sample = sample;
                 s.samples += 1;
@@ -435,19 +448,16 @@ fn render_gpus(e: *ui.Engine) !void {
         var memory: [128]u8 = undefined;
         var amount: [84]u8 = undefined;
         var metrics: [512]u8 = undefined;
-        var processes: [2048]u8 = undefined;
         const bindings = [_]ui.Binding{
             .{ .name = "name", .value = gpu.name },
             .{ .name = "address", .value = gpu.id },
             .{ .name = "load", .value = if (gpu.utilization) |v| try std.fmt.bufPrint(&load, "GPU load {d}%", .{v}) else "GPU load —" },
             .{ .name = "vram", .value = if (gpu.vram) |v| try std.fmt.bufPrint(&memory, "VRAM {s} ({d:.0}%)", .{ try fmt.gpu_memory(&amount, v), v.percent() }) else "VRAM —" },
             .{ .name = "metrics", .value = try fmt.gpu_metrics(&metrics, gpu) },
-            .{ .name = "processes", .value = try fmt.gpu_processes(&processes, gpu) },
         };
         if (e.tree.get(id) == null) {
             _ = try Gpu.mount(&e.tree, id, gpu_template, &bindings);
         } else try Gpu.update(&e.tree, id, &bindings);
-        try display(e, Gpu.id("processes", id), gpu.processes != null);
         ids[i] = id;
     }
     if (!try e.tree.stampKids(sid("gpu-list"), ids[0..count])) return error.InvalidTemplate;
@@ -523,6 +533,8 @@ fn render_processes(e: *ui.Engine, reset_scroll: bool) !void {
     const sample = s.sample.?.value;
     if (!sample.applications_supported) s.applications_view = false;
     try view_labels(e);
+    if (reset_scroll) e.tree.get(sid("proc-scroll")).?.scroll_y = 0;
+    if (s.gpu_view) return render_gpu_processes(e, sample);
     const filter = s.filter[0..s.filter_len];
     if (s.applications_view) {
         s.selected_len = model.select_applications(sample.applications, filter, s.order, &s.selected_apps).len;
@@ -532,21 +544,82 @@ fn render_processes(e: *ui.Engine, reset_scroll: bool) !void {
         if (s.application_id != 0 and sample.application_id != s.application_id) s.selected_len = 0;
         if (s.application_id != 0) _ = model.process_tree(s.selected[0..s.selected_len], &s.selected, &s.tree_info);
     }
-    if (reset_scroll) e.tree.get(sid("proc-scroll")).?.scroll_y = 0;
     var buf: [180]u8 = undefined;
     const total = if (s.applications_view) sample.total_applications else if (s.application_id != 0) sample.application_process_count else sample.total_processes;
     try text(e, sid("proc-detail"), try std.fmt.bufPrint(&buf, "{d} of {d}", .{ s.selected_len, total }));
     try render_rows(e);
 }
-fn render_rows(e: *ui.Engine) !void {
-    if (s.applications_view) return render_application_rows(e);
+fn render_gpu_processes(e: *ui.Engine, sample: tm.SystemSample) !void {
+    const filter = std.mem.trim(u8, s.filter[0..s.filter_len], " \t");
+    const selection = model.select_gpu_processes(sample.gpus, filter, s.gpu_order, &s.selected_gpu);
+    s.selected_len = selection.len;
+    var buf: [40]u8 = undefined;
+    try text(e, sid("proc-detail"), try std.fmt.bufPrint(&buf, "{d} of {d}", .{ selection.len, selection.total }));
+    const empty = sid("gpu-process-empty");
+    try display(e, empty, selection.len == 0);
+    if (selection.len == 0) try text(e, empty, if (!sample.gpu_processes_sampled)
+        "Waiting for GPU process data…"
+    else if (selection.reporting == 0)
+        "No GPU driver reported a process list."
+    else if (selection.total == 0)
+        "No GPU processes are active on the reporting adapters."
+    else
+        "No GPU processes match your filter.");
+    return render_gpu_rows(e);
+}
+
+const RowWindow = struct { start: usize, count: usize };
+fn row_window(e: *ui.Engine) RowWindow {
     const scroll = e.tree.get(sid("proc-scroll")).?;
     const max_scroll = @max(0, @as(f32, @floatFromInt(s.selected_len * row_height)) - scroll.frame.h);
     scroll.scroll_y = std.math.clamp(scroll.scroll_y, 0, max_scroll);
     const start = @min(s.selected_len, @as(usize, @intFromFloat(scroll.scroll_y / row_height)));
-    // The rows the viewport shows, and one partly scrolled in.
     const shown: usize = @intFromFloat(@ceil(scroll.frame.h / row_height) + 1);
-    const count = @min(row_capacity, shown, s.selected_len - start);
+    return .{ .start = start, .count = @min(row_capacity, shown, s.selected_len - start) };
+}
+
+fn stamp_rows(e: *ui.Engine, start: usize, ids: []const i64) !void {
+    if (!try e.tree.stampKids(sid("rows"), ids)) return error.InvalidTemplate;
+    try height(e, sid("before"), @floatFromInt(start * row_height));
+    try height(e, sid("after"), @floatFromInt((s.selected_len - start - ids.len) * row_height));
+}
+
+fn render_gpu_rows(e: *ui.Engine) !void {
+    const window = row_window(e);
+    var ids: [row_capacity]i64 = undefined;
+    for (s.selected_gpu[window.start..][0..window.count], 0..) |row, i| {
+        const p = row.process;
+        var pid: [10]u8 = undefined;
+        var amount: [40]u8 = undefined;
+        const bindings = [_]ui.Binding{
+            .{ .name = "pid", .value = try std.fmt.bufPrint(&pid, "{d}", .{p.pid}) },
+            .{ .name = "name", .value = if (p.name.len > 0) p.name else "Unknown process" },
+            .{ .name = "path", .value = if (p.executable.len > 0) p.executable else "Executable path unavailable" },
+            .{ .name = "path_tip", .value = if (p.executable.len == 0) "Executable path unavailable" else p.executable },
+            .{ .name = "adapter", .value = row.gpu.name },
+            .{ .name = "address", .value = row.gpu.id },
+            .{ .name = "kind", .value = switch (p.kind) {
+                .graphics => "Graphics",
+                .compute => "Compute",
+                .both => "Graphics + compute",
+            } },
+            .{ .name = "vram", .value = if (p.memory_bytes) |v| try fmt.bytes(&amount, @floatFromInt(v)) else "—" },
+        };
+        const id = gpu_rows_base + @as(i64, @intCast(i)) * gpu_row_stride;
+        if (e.tree.get(id) == null) {
+            _ = try GpuRow.mount(&e.tree, id, gpu_row_template, &bindings);
+        } else try GpuRow.update(&e.tree, id, &bindings);
+        ids[i] = id;
+    }
+    try stamp_rows(e, window.start, ids[0..window.count]);
+}
+
+fn render_rows(e: *ui.Engine) !void {
+    if (s.gpu_view) return render_gpu_rows(e);
+    if (s.applications_view) return render_application_rows(e);
+    const window = row_window(e);
+    const start = window.start;
+    const count = window.count;
     var ids: [row_capacity]i64 = undefined;
     for (s.selected[start..][0..count], 0..) |row, i| {
         var buf: [2000]u8 = undefined;
@@ -580,18 +653,13 @@ fn render_rows(e: *ui.Engine) !void {
         if (builtin.os.tag == .windows) try label(e, Row.id("actions", id), "Close…");
         ids[i] = id;
     }
-    if (!try e.tree.stampKids(sid("rows"), ids[0..count])) return error.InvalidTemplate;
-    try height(e, sid("before"), @floatFromInt(start * row_height));
-    try height(e, sid("after"), @floatFromInt((s.selected_len - start - count) * row_height));
+    try stamp_rows(e, start, ids[0..count]);
 }
 
 fn render_application_rows(e: *ui.Engine) !void {
-    const scroll = e.tree.get(sid("proc-scroll")).?;
-    const max_scroll = @max(0, @as(f32, @floatFromInt(s.selected_len * row_height)) - scroll.frame.h);
-    scroll.scroll_y = std.math.clamp(scroll.scroll_y, 0, max_scroll);
-    const start = @min(s.selected_len, @as(usize, @intFromFloat(scroll.scroll_y / row_height)));
-    const shown: usize = @intFromFloat(@ceil(scroll.frame.h / row_height) + 1);
-    const count = @min(row_capacity, shown, s.selected_len - start);
+    const window = row_window(e);
+    const start = window.start;
+    const count = window.count;
     var ids: [row_capacity]i64 = undefined;
     for (s.selected_apps[start..][0..count], 0..) |row, i| {
         var count_buf: [24]u8 = undefined;
@@ -612,38 +680,52 @@ fn render_application_rows(e: *ui.Engine) !void {
         } else try AppRow.update(&e.tree, id, &bindings);
         ids[i] = id;
     }
-    if (!try e.tree.stampKids(sid("rows"), ids[0..count])) return error.InvalidTemplate;
-    try height(e, sid("before"), @floatFromInt(start * row_height));
-    try height(e, sid("after"), @floatFromInt((s.selected_len - start - count) * row_height));
+    try stamp_rows(e, start, ids[0..count]);
 }
 
 fn view_labels(e: *ui.Engine) !void {
-    try display(e, sid("application-header"), s.applications_view);
-    try display(e, sid("process-header"), !s.applications_view);
+    const apps = s.applications_view and !s.gpu_view;
+    try display(e, sid("application-header"), apps);
+    try display(e, sid("process-header"), !apps and !s.gpu_view);
+    try display(e, sid("gpu-process-header"), s.gpu_view);
+    if (!s.gpu_view) try display(e, sid("gpu-process-empty"), false);
     try display(e, sid("view-applications"), if (s.sample) |v| v.value.applications_supported else true);
-    try text(e, sid("proc-title"), if (s.applications_view) "Applications" else if (s.application_id != 0) s.application_name[0..s.application_name_len] else "Processes");
-    try text(e, sid("proc-hint"), if (s.applications_view) "Summed RSS includes shared pages" else if (builtin.os.tag == .windows) "Close asks one process's windows to close (confirmed first)" else "Terminate sends SIGTERM to one process (confirmed first)");
-    try text(e, sid("view-description"), if (s.applications_view) "Combined CPU and summed RSS for each app, including helpers." else if (s.application_id != 0) "App process tree · Sort applies to siblings · Applications returns to the overview." else "All individual processes, including background programs.");
+    try display(e, sid("view-gpu"), builtin.os.tag == .linux);
+    try display(e, sid("sort-cpu"), !s.gpu_view);
+    try display(e, sid("sort-threads"), !s.gpu_view);
+    try text(e, sid("proc-title"), if (s.gpu_view) "GPU processes" else if (apps) "Applications" else if (s.application_id != 0) s.application_name[0..s.application_name_len] else "Processes");
+    try text(e, sid("proc-hint"), if (s.gpu_view) "One row per process and reporting GPU" else if (apps) "Summed RSS includes shared pages" else if (builtin.os.tag == .windows) "Close asks one process's windows to close (confirmed first)" else "Terminate sends SIGTERM to one process (confirmed first)");
+    try text(e, sid("view-description"), if (s.gpu_view) "Graphics and compute processes reported by the driver." else if (apps) "Combined CPU and summed RSS for each app, including helpers." else if (s.application_id != 0) "App process tree · Sort applies to siblings · Applications returns to the overview." else "All individual processes, including background programs.");
     var search = e.tree.get(sid("search")).?.props;
-    const placeholder = if (s.applications_view) "Filter by application or user…" else "Filter by name, user, command or pid…";
+    const placeholder = if (s.gpu_view) "Filter by name, path, GPU or PID…" else if (apps) "Filter by application or user…" else "Filter by name, user, command or pid…";
     // Updating an input's native props resets its selection. Leave it alone
     // during samples and typing; only a view change needs a new placeholder.
     if (!std.mem.eql(u8, search.ph orelse "", placeholder)) {
         search.ph = placeholder;
-        search.al = if (s.applications_view) "Filter applications" else "Filter processes";
+        search.al = if (s.gpu_view) "Filter GPU processes" else if (apps) "Filter applications" else "Filter processes";
         try e.tree.updateUiProps(sid("search"), search);
     }
-    inline for (.{ "view-applications", "view-processes" }, 0..) |name, index| {
-        var props = e.tree.get(sid(name)).?.props;
-        props.bg = .{ .color = oriel.canvas.rgb(if (s.applications_view == (index == 0) and s.application_id == 0) 0x1f6feb else 0x21262d) };
-        try e.tree.updateUiProps(sid(name), props);
+    const active = [_]bool{ apps, !apps and !s.gpu_view and s.application_id == 0, s.gpu_view };
+    inline for (.{ "view-applications", "view-processes", "view-gpu" }, 0..) |name, index| {
+        const id = sid(name);
+        var props = e.tree.get(id).?.props;
+        const bg = oriel.canvas.rgb(if (active[index]) 0x1f6feb else 0x21262d);
+        const ink = oriel.canvas.rgb(if (active[index]) 0xffffff else 0x8b949e);
+        if (!std.mem.eql(f32, &props.bg.?.color.?, &bg) or !std.mem.eql(f32, &props.col.?, &ink)) {
+            var run = props.runs.?[0];
+            run.c = ink;
+            props.runs = &.{run};
+            props.col = ink;
+            props.bg = .{ .color = bg };
+            try e.tree.updateUiProps(id, props);
+        }
     }
-    try label(e, sid("sort-pid"), if (s.applications_view) "Count" else "PID");
-    try width(e, sid("sort-pid"), if (s.applications_view) 48 else 36);
+    try label(e, sid("sort-pid"), if (apps) "Count" else "PID");
+    try width(e, sid("sort-pid"), if (apps) 48 else 36);
 }
 
 fn application_click(e: *ui.Engine, id: i64) !bool {
-    if (!s.applications_view or id < app_rows_base or id >= app_rows_base + row_capacity * 20) return false;
+    if (s.gpu_view or !s.applications_view or id < app_rows_base or id >= app_rows_base + row_capacity * 20) return false;
     const root = app_rows_base + @divTrunc(id - app_rows_base, 20) * 20;
     if (id != AppRow.id("details", root)) return false;
     const start: usize = @intFromFloat(e.tree.get(sid("proc-scroll")).?.scroll_y / row_height);
@@ -693,7 +775,7 @@ fn resized(e: *ui.Engine) !void {
     try redraw(e);
 }
 fn scrolled(e: *ui.Engine, id: i64) !void {
-    if (id == sid("proc-scroll") and s.sample != null) try render_rows(e);
+    if (id == sid("proc-scroll") and s.settings.shown[7] and s.sample != null) try render_rows(e);
 }
 fn overlay_children(e: *ui.Engine) !void {
     var ids: [7]i64 = .{ root_id + 1, sid("body"), sid("footer"), 0, 0, 0, 0 };
@@ -742,6 +824,7 @@ fn open_settings(e: *ui.Engine) !void {
     }
 }
 fn process_at(e: *ui.Engine, id: i64) ?tm.ProcessRow {
+    if (s.gpu_view or s.applications_view) return null;
     var node = e.tree.get(id);
     var depth: usize = 0;
     while (node != null and depth < 32) : (depth += 1) {
@@ -855,8 +938,11 @@ fn set_filter(e: *ui.Engine, value: []const u8, echo: bool) !void {
         try e.tree.updateUiProps(sid("clear"), clear);
     }
     if (s.sample != null) try render_processes(e, true);
-    s.filter_timer = new_timer();
-    e.backend.add_timer(e.backend.ctx, e, s.filter_timer, 250);
+    s.filter_timer = 0;
+    if (!s.gpu_view) {
+        s.filter_timer = new_timer();
+        e.backend.add_timer(e.backend.ctx, e, s.filter_timer, 250);
+    }
 }
 fn event(e: *ui.Engine, id: i64, kind: []const u8, data: []const u8) bool {
     return handle_event(e, id, kind, data) catch |err| {
@@ -918,6 +1004,7 @@ fn handle_event(e: *ui.Engine, id: i64, kind: []const u8, data: []const u8) !boo
     if (s.actions_open and try action_click(e, id)) return true;
     if (s.settings_open and try settings_click(e, id)) return true;
     if (click and try application_click(e, id)) return true;
+    if (click and try gpu_process_click(e, id)) return true;
     if (process_at(e, id)) |row| {
         if (id == Row.id("copy", rows_base + @divTrunc(id - rows_base, 20) * 20)) {
             try copy(e, row.name, "process name");
@@ -952,6 +1039,26 @@ fn handle_event(e: *ui.Engine, id: i64, kind: []const u8, data: []const u8) !boo
     if (s.settings_open or s.actions_open) try close_overlays(e);
     return false;
 }
+fn gpu_process_click(e: *ui.Engine, id: i64) !bool {
+    if (!s.gpu_view or id < gpu_rows_base or id >= gpu_rows_base + row_capacity * gpu_row_stride) return false;
+    const slot = @divTrunc(id - gpu_rows_base, gpu_row_stride);
+    const root = gpu_rows_base + slot * gpu_row_stride;
+    const want_path = id == GpuRow.id("copy-path", root);
+    if (!want_path and id != GpuRow.id("copy-command", root)) return false;
+    const window = row_window(e);
+    const index: usize = @intCast(slot);
+    if (index >= window.count) return true;
+    const p = s.selected_gpu[window.start + index].process;
+    if (!want_path) {
+        try request_copy_command(e, p.pid, false);
+    } else if (p.executable.len != 0) {
+        try copy(e, p.executable, "executable path");
+    } else {
+        try action_feedback(e, "Executable path unavailable; nothing copied.", false);
+    }
+    return true;
+}
+
 fn settings_click(e: *ui.Engine, id: i64) !bool {
     if (id == Settings.id("gpu", settings_id)) {
         s.settings.show_gpu = !s.settings.show_gpu;
@@ -998,13 +1105,7 @@ fn action_click(e: *ui.Engine, id: i64) !bool {
         return true;
     }
     if (id == Actions.id("command", actions_id) or id == Actions.id("details", actions_id)) {
-        if (s.command_in_flight) return true;
-        s.command_in_flight = true;
-        errdefer s.command_in_flight = false;
-        s.copy_details = id == Actions.id("details", actions_id);
-        try close_overlays(e);
-        try text(e, sid("footer-status"), "Reading command line…");
-        try ui.invoke(e, command_request, "command_line", .{ .pid = row.pid });
+        try request_copy_command(e, row.pid, id == Actions.id("details", actions_id));
         return true;
     }
     if (id == Actions.id("filter", actions_id)) {
@@ -1019,6 +1120,16 @@ fn action_click(e: *ui.Engine, id: i64) !bool {
     }
     return false;
 }
+fn request_copy_command(e: *ui.Engine, pid: u32, details: bool) !void {
+    if (s.command_in_flight) return;
+    s.command_in_flight = true;
+    errdefer s.command_in_flight = false;
+    s.copy_details = details;
+    try close_overlays(e);
+    try text(e, sid("footer-status"), "Reading command line…");
+    try ui.invoke(e, command_request, "command_line", .{ .pid = pid });
+}
+
 fn switch_network(e: *ui.Engine, forward: bool) !void {
     const sample = if (s.sample) |v| v.value else return;
     if (sample.net.len == 0) return;
@@ -1031,13 +1142,15 @@ fn switch_network(e: *ui.Engine, forward: bool) !void {
 }
 
 fn toolbar_click(e: *ui.Engine, id: i64) !bool {
-    if (id == sid("view-applications") or id == sid("view-processes")) {
-        s.applications_view = id == sid("view-applications");
+    if (id == sid("view-applications") or id == sid("view-processes") or id == sid("view-gpu")) {
+        s.gpu_view = id == sid("view-gpu");
+        if (!s.gpu_view) s.applications_view = id == sid("view-applications");
         s.application_id = 0;
         s.application_name_len = 0;
         try close_overlays(e);
+        try sort_labels(e);
         try set_filter(e, "", true);
-        try save_settings(e);
+        if (!s.gpu_view) try save_settings(e);
         try request_sample(e);
         return true;
     }
@@ -1076,10 +1189,11 @@ fn toolbar_click(e: *ui.Engine, id: i64) !bool {
         return true;
     }
     if (id == sid("sort-dir")) {
-        s.order.descending = !s.order.descending;
-        try label(e, sid("sort-dir"), if (s.order.descending) "▼" else "▲");
+        const order = visible_order();
+        order.descending = !order.descending;
+        try label(e, sid("sort-dir"), if (order.descending) "▼" else "▲");
         if (s.sample != null) try render_processes(e, false);
-        try action_feedback(e, if (s.order.descending) "Processes sorted in descending order." else "Processes sorted in ascending order.", true);
+        try action_feedback(e, if (order.descending) "Processes sorted in descending order." else "Processes sorted in ascending order.", true);
         return true;
     }
     if (id == sid("clear")) {
@@ -1090,7 +1204,7 @@ fn toolbar_click(e: *ui.Engine, id: i64) !bool {
     inline for (.{ "cpu", "mem", "threads", "pid", "name" }) |field| if (id == sid("sort-" ++ field)) {
         const sort: model.Sort = @field(model.Sort, field);
         // The key only: the direction is sort-dir's, as in the web frontend.
-        s.order.field = sort;
+        visible_order().field = sort;
         try sort_labels(e);
         if (s.sample != null) try render_processes(e, true);
         try action_feedback(e, "Process sort updated.", true);
@@ -1114,18 +1228,23 @@ fn cap_overlay(e: *ui.Engine, id: i64, top: f32) !void {
     try e.tree.updateUiProps(id, props);
 }
 
+fn visible_order() *model.Order {
+    return if (s.gpu_view) &s.gpu_order else &s.order;
+}
+
 fn sort_labels(e: *ui.Engine) !void {
+    const order = visible_order();
     inline for (.{ .{ "cpu", "CPU" }, .{ "mem", "Memory" }, .{ "threads", "Threads" }, .{ "pid", "PID" }, .{ "name", "Name" } }) |chip| {
         const id = sid("sort-" ++ chip[0]);
-        const active = s.order.field == @field(model.Sort, chip[0]);
+        const active = order.field == @field(model.Sort, chip[0]);
         var props = e.tree.get(id).?.props;
         props.bg = .{ .color = oriel.canvas.rgb(if (active) 0x21262d else 0x0e1117) };
         props.col = oriel.canvas.rgb(if (active) 0xf0f6fc else 0x8b949e);
         try e.tree.updateUiProps(id, props);
         // The label's run carries the color.
-        try label(e, id, chip[1]);
+        try label(e, id, if (s.gpu_view and std.mem.eql(u8, chip[0], "mem")) "VRAM" else chip[1]);
     }
-    try label(e, sid("sort-dir"), if (s.order.descending) "▼" else "▲");
+    try label(e, sid("sort-dir"), if (order.descending) "▼" else "▲");
 }
 
 fn width(e: *ui.Engine, id: i64, px: f32) !void {

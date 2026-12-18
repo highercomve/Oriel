@@ -135,7 +135,7 @@ pub const Sampler = struct {
             // A first sample: the next one has deltas to work from.
             var arena = std.heap.ArenaAllocator.init(gpa);
             defer arena.deinit();
-            _ = s.sample_with_options(actual_io, arena.allocator(), false) catch {};
+            _ = s.sample_with_options(actual_io, arena.allocator(), false, false) catch {};
         };
         return s;
     }
@@ -391,10 +391,10 @@ pub const Sampler = struct {
     }
 
     pub fn sample(s: *Sampler, io: Io, arena: std.mem.Allocator) !SystemSample {
-        return s.sample_with_options(io, arena, true);
+        return s.sample_with_options(io, arena, true, true);
     }
 
-    pub fn sample_with_options(s: *Sampler, io: Io, arena: std.mem.Allocator, include_gpu: bool) !SystemSample {
+    pub fn sample_with_options(s: *Sampler, io: Io, arena: std.mem.Allocator, include_gpu: bool, include_gpu_processes: bool) !SystemSample {
         const t0 = Io.Clock.Timestamp.now(io, .awake);
         s.samples += 1;
         const dt_s: f64 = if (s.prev_time) |p| @as(f64, @floatFromInt(p.durationTo(t0).raw.toNanoseconds())) / 1e9 else 0;
@@ -427,7 +427,7 @@ pub const Sampler = struct {
         const sensors = try s.sampleSensors(io, arena, &cpu);
         const gpus: []tm.GpuSample = if (include_gpu) blk: {
             if (s.gpu_sampler == null) s.gpu_sampler = try gpu.Sampler.init(io);
-            break :blk try s.gpu_sampler.?.sample(io, arena, procs.items);
+            break :blk try s.gpu_sampler.?.sample(io, arena, procs.items, include_gpu_processes);
         } else &.{};
 
         const t1 = Io.Clock.Timestamp.now(io, .awake);
@@ -448,6 +448,7 @@ pub const Sampler = struct {
             .net = nets,
             .sensors = sensors,
             .gpus = gpus,
+            .gpu_processes_sampled = include_gpu and include_gpu_processes,
             .sample_time_ms = @as(f64, @floatFromInt(t0.durationTo(t1).raw.toNanoseconds())) / 1e6,
             .engine = "Zig direct /proc + /sys (kernel telemetry, 0 spawns)",
         };

@@ -104,6 +104,8 @@ pub const SensorSample = struct {
 };
 
 pub const max_gpus = 16;
+/// At most 256 graphics and 256 compute records from each driver query pair.
+pub const max_gpu_processes_per_device = 512;
 
 pub const GpuMemory = struct {
     used_bytes: u64,
@@ -117,6 +119,8 @@ pub const GpuMemory = struct {
 pub const GpuProcess = struct {
     pid: u32,
     name: []const u8 = "",
+    /// Absolute executable path from the OS; empty when it could not be read.
+    executable: []const u8 = "",
     memory_bytes: ?u64,
     kind: enum { graphics, compute, both },
 };
@@ -159,6 +163,7 @@ pub const SystemSample = struct {
     net: []NetSample,
     sensors: []SensorSample,
     gpus: []GpuSample = &.{},
+    gpu_processes_sampled: bool = false,
     sample_time_ms: f64,
     engine: []const u8,
 

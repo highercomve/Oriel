@@ -60,24 +60,6 @@ pub fn gpu_metrics(buffer: []u8, gpu: tm.GpuSample) ![]const u8 {
     return w.buffered();
 }
 
-pub fn gpu_processes(buffer: []u8, gpu: tm.GpuSample) ![]const u8 {
-    const procs = gpu.processes orelse return "";
-    if (procs.len == 0) return "No active GPU processes";
-    var w: std.Io.Writer = .fixed(buffer);
-    try w.print("GPU processes · {d} of {d} by VRAM", .{ procs.len, gpu.process_count });
-    for (procs) |proc| {
-        var amount: [40]u8 = undefined;
-        const vram = if (proc.memory_bytes) |v| try bytes(&amount, @floatFromInt(v)) else "—";
-        const kind = switch (proc.kind) {
-            .both => "G+C",
-            .graphics => "G",
-            .compute => "C",
-        };
-        try w.print("\n{d: >8}  {s: >3}  {s: >9}  {s}", .{ proc.pid, kind, vram, proc.name[0..@min(proc.name.len, 128)] });
-    }
-    return w.buffered();
-}
-
 pub fn uptime(buffer: []u8, seconds: u64) ![]const u8 {
     if (seconds >= 86400) return std.fmt.bufPrint(buffer, "{d}d {d}h {d}m", .{ seconds / 86400, seconds / 3600 % 24, seconds / 60 % 60 });
     if (seconds >= 3600) return std.fmt.bufPrint(buffer, "{d}h {d}m", .{ seconds / 3600, seconds / 60 % 60 });
