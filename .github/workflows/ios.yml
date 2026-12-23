@@ -43,6 +43,15 @@ jobs:
       - uses: mlugg/setup-zig@v2
         with:
           version: ${{ env.ZIG_VERSION }}
+          use-cache: ${{ runner.environment != 'self-hosted' }}
+      # On the self-hosted Mac the Zig cache stays on its disk between runs
+      # (shared by every job), instead of a round trip through GitHub's cache.
+      - name: Zig cache (persistent on the self-hosted Mac)
+        if: runner.environment == 'self-hosted'
+        run: |
+          d="$HOME/.cache/zig-ci"; mkdir -p "$d"
+          echo "ZIG_GLOBAL_CACHE_DIR=$d" >> "$GITHUB_ENV"
+          echo "ZIG_LOCAL_CACHE_DIR=$d" >> "$GITHUB_ENV"
       - name: Type-check (device and simulator)
         run: |
           zig build check -Dtarget=aarch64-ios -Dsql=false
@@ -194,6 +203,15 @@ jobs:
       - uses: mlugg/setup-zig@v2
         with:
           version: ${{ env.ZIG_VERSION }}
+          use-cache: ${{ runner.environment != 'self-hosted' }}
+      # On the self-hosted Mac the Zig cache stays on its disk between runs
+      # (shared by every job), instead of a round trip through GitHub's cache.
+      - name: Zig cache (persistent on the self-hosted Mac)
+        if: runner.environment == 'self-hosted'
+        run: |
+          d="$HOME/.cache/zig-ci"; mkdir -p "$d"
+          echo "ZIG_GLOBAL_CACHE_DIR=$d" >> "$GITHUB_ENV"
+          echo "ZIG_LOCAL_CACHE_DIR=$d" >> "$GITHUB_ENV"
       - name: Build the showcase for macOS (llama and whisper with Metal)
         working-directory: examples/showcase
         run: zig build --summary all
