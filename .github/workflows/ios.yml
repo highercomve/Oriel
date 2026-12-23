@@ -37,7 +37,7 @@ env:
 
 jobs:
   showcase:
-    runs-on: macos-latest
+    runs-on: [self-hosted, m1-pantacor]
     steps:
       - uses: actions/checkout@v4
       - uses: mlugg/setup-zig@v2
@@ -187,7 +187,7 @@ jobs:
   # chat.compare and model download path (on macOS, Zig's TLS reads the
   # keychain), so the showcase runs them natively on the runner's GPU.
   macos-metal:
-    runs-on: macos-latest
+    runs-on: [self-hosted, m1-pantacor]
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4

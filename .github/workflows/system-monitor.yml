@@ -135,7 +135,7 @@ jobs:
           if-no-files-found: error
 
   macos:
-    runs-on: macos-latest
+    runs-on: [self-hosted, m1-pantacor]
     defaults:
       run:
         working-directory: examples/system-monitor

@@ -69,7 +69,7 @@ jobs:
         continue-on-error: true
 
   test-macos:
-    runs-on: macos-latest
+    runs-on: [self-hosted, m1-pantacor]
     steps:
       - uses: actions/checkout@v4
       - uses: mlugg/setup-zig@v2
