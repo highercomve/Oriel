@@ -102,6 +102,9 @@ fn start(p: ?*anyopaque) void {
     switch (t.work) {
         .input => |in| doInput(t, engine, in),
         .script => |script| {
+            // Compiled .oriel views (-Dzig_ui): no page, no JavaScript.
+            if (comptime !@hasDecl(Engine, "evalChecked"))
+                return fail(t, "this app draws compiled .oriel views: it has no page to run JavaScript in");
             const e: *Engine = @ptrCast(@alignCast(engine));
             if (!e.booted) return fail(t, input.message(error.NoPage));
             if (!e.evalChecked(script)) fail(t, "the expression didn't run: it doesn't compile or threw before it started (the error is in `oriel agent logs --app-log`)");
