@@ -66,7 +66,7 @@ pub const Events = struct {};
 
 fn setup() !void {
     if (!oriel.tray.available) return;
-    tray = try oriel.tray.Tray.create(std.heap.smp_allocator, .{
+    tray = try oriel.tray.Tray.create(oriel.gpa, .{
         .id = "com.example.MyApp",
         .title = "My App",
         .tooltip = "My App is running",
@@ -172,11 +172,11 @@ var host_watch: if (oriel.tray.available) ?*oriel.tray.HostWatch else void =
 
 fn setup() !void {
     if (!oriel.tray.available) return;
-    tray = try oriel.tray.Tray.create(std.heap.smp_allocator, .{ /* ... as above ... */ });
+    tray = try oriel.tray.Tray.create(oriel.gpa, .{ /* ... as above ... */ });
 
     // The window was created with the default `hide_on_close = false`. If the
     // desktop can't be asked (no session bus), it stays that way.
-    host_watch = oriel.tray.HostWatch.create(std.heap.smp_allocator, hideOnCloseIf) catch null;
+    host_watch = oriel.tray.HostWatch.create(oriel.gpa, hideOnCloseIf) catch null;
     hideOnCloseIf(if (host_watch) |w| w.available() else false);
 }
 
@@ -203,7 +203,7 @@ const events = oriel.App.events(Events);
 
 fn setup() !void {
     if (!oriel.tray.available) return;
-    tray = try oriel.tray.Tray.create(std.heap.smp_allocator, .{
+    tray = try oriel.tray.Tray.create(oriel.gpa, .{
         .id = "com.example.MyApp",
         .title = "My App",
         .icon = .{ .png = @embedFile("tray.png") },

@@ -126,7 +126,7 @@ fn onHotkey(_: []const u8) void {
 }
 
 fn rewrite() !void {
-    const gpa = std.heap.smp_allocator;
+    const gpa = oriel.gpa;
     try oriel.input.copy(); // Ctrl+C / ⌘C, then waits 80 ms for the app to fill the clipboard
     const text = try oriel.clipboard.readText(gpa);
     defer gpa.free(text);

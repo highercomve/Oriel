@@ -48,7 +48,7 @@ const oriel = @import("oriel");
 const app = @import("oriel_app");
 
 fn setup() !void {
-    const gpa = std.heap.smp_allocator;
+    const gpa = oriel.gpa;
     const data = try oriel.paths.appData(gpa, .{ .name = "GhostPantry" });
     defer gpa.free(data);
     const db_path = try std.fs.path.join(gpa, &.{ data, "pantry.db" });

@@ -71,7 +71,7 @@ fn watch() void {
 }
 
 fn watchDir() !void {
-    const gpa = std.heap.smp_allocator;
+    const gpa = oriel.gpa;
     const dir = try oriel.paths.appData(gpa, .{ .name = app.build.id });
     defer gpa.free(dir);
     const dir_z = try gpa.dupeZ(u8, dir);

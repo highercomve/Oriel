@@ -136,7 +136,7 @@ fn onHotkey(_: []const u8) void {
 }
 
 fn rewriteSelection() !void {
-    const gpa = std.heap.smp_allocator;
+    const gpa = oriel.gpa;
     const text = try oriel.clipboard.readText(gpa); // worker: may block
     defer gpa.free(text);
     const upper = try std.ascii.allocUpperString(gpa, text);

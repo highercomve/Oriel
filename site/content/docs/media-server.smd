@@ -168,7 +168,7 @@ const Commands = struct {
     /// Serve `dir` and return the base URL the page plays from.
     pub fn openLibrary(arena: std.mem.Allocator, io: std.Io, args: struct { dir: []const u8 }) ![]const u8 {
         if (media_running) media.stop();
-        try media.start(io, std.heap.smp_allocator, .{ .root_dir = args.dir, .port = 17893 });
+        try media.start(io, oriel.gpa, .{ .root_dir = args.dir, .port = 17893 });
         media_running = true;
         return std.fmt.allocPrint(arena, "http://127.0.0.1:{d}/", .{17893});
     }

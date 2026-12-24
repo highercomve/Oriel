@@ -160,7 +160,7 @@ var mutex: std.Io.Mutex = .init;
 
 fn database() !sql.Db {
     if (db) |d| return d;
-    const gpa = std.heap.smp_allocator;
+    const gpa = oriel.gpa;
     const dir = try oriel.paths.appData(gpa, .{ .name = app.build.id });
     defer gpa.free(dir);
     const path = try std.fs.path.joinZ(gpa, &.{ dir, "notes.db" });
