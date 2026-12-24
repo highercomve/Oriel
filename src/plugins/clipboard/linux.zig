@@ -231,7 +231,7 @@ const MainCall = struct {
     data: ?[]u8 = null,
     err: ?anyerror = null,
 
-    const Op = enum { read_text, read_image, write_text, write_image };
+    const Op = enum { read_text, read_image, write_text, write_image, watch };
     const gpa = heap.gpa;
 
     fn release(self: *MainCall) void {
@@ -270,6 +270,7 @@ const MainCall = struct {
         switch (self.op) {
             .write_text => self.complete(null, if (writeTextMain(self.data.?)) null else |e| e),
             .write_image => self.complete(null, if (writeImageMain(self.data.?)) null else |e| e),
+            .watch => self.complete(null, if (watchGdk()) null else |e| e),
             .read_text => readTextAsync(&onText, self),
             .read_image => readImageAsync(&onImage, self),
         }
@@ -364,6 +365,8 @@ const Offer = struct {
 const Device = struct {
     offers: std.ArrayList(*Offer) = .empty,
     selection: ?*Offer = null,
+    /// `selection` events so far, the initial one included.
+    selections: u32 = 0,
 
     fn onEvent(_: *ext.DataControlDeviceV1, event: ext.DataControlDeviceV1.Event, self: *Device) void {
         switch (event) {
@@ -382,6 +385,7 @@ const Device = struct {
                 d.id.setListener(*Offer, Offer.onEvent, o);
             },
             .selection => |s| {
+                self.selections += 1;
                 self.selection = null;
                 const id = s.id orelse return;
                 for (self.offers.items) |o| {
@@ -402,6 +406,88 @@ const Device = struct {
         self.offers.deinit(heap.gpa);
     }
 };
+
+/// Wayland: a data-control device, told about every new selection. X11: the
+/// GdkClipboard's `changed` signal (XFixes), which needs no focus there.
+pub const Watch = struct {
+    kind: enum { wayland, gdk },
+    globals: Globals,
+    manager: *ext.DataControlManagerV1,
+    seat: *wayland.client.wl.Seat,
+    dev: *ext.DataControlDeviceV1,
+    device: Device,
+    /// `device.selections`, or `gdk_changes`, at the start.
+    start: u32,
+
+    pub fn init(self: *Watch, gpa: std.mem.Allocator) !void {
+        self.device = .{};
+        if (!isWayland()) {
+            _ = try MainCall.run(gpa, .watch, null);
+            self.kind = .gdk;
+            self.start = gdk_changes.load(.acquire);
+            return;
+        }
+        self.kind = .wayland;
+        try self.globals.init(gpa);
+        errdefer self.globals.deinit();
+        self.manager = (try self.globals.bind(ext.DataControlManagerV1, 1)) orelse return error.Unsupported;
+        errdefer self.manager.destroy();
+        self.seat = (try self.globals.bind(wayland.client.wl.Seat, 7)) orelse return error.Unsupported;
+        errdefer self.seat.destroy();
+        self.dev = try self.manager.getDataDevice(self.seat);
+        errdefer self.dev.destroy();
+        errdefer self.device.deinit();
+        self.dev.setListener(*Device, Device.onEvent, &self.device);
+        // The selection there is comes right after the device is created.
+        if (self.globals.display.roundtrip() != .SUCCESS) return error.WaylandRoundtrip;
+        self.start = self.device.selections;
+    }
+
+    pub fn deinit(self: *Watch) void {
+        if (self.kind == .gdk) return;
+        self.device.deinit();
+        self.dev.destroy();
+        self.seat.destroy();
+        self.manager.destroy();
+        self.globals.deinit();
+    }
+
+    /// Whether the clipboard changed since `init`; waits up to `timeout_ms`.
+    pub fn changed(self: *Watch, timeout_ms: u32) !bool {
+        switch (self.kind) {
+            .wayland => return self.globals.waitFor(self, hasNew, timeout_ms),
+            .gdk => {
+                var waited: u32 = 0;
+                while (!hasNew(self)) : (waited += 5) {
+                    if (waited >= timeout_ms) return false;
+                    glib.usleep(5 * std.time.us_per_ms);
+                }
+                return true;
+            },
+        }
+    }
+
+    fn hasNew(self: *Watch) bool {
+        return switch (self.kind) {
+            .wayland => self.device.selections != self.start,
+            .gdk => gdk_changes.load(.acquire) != self.start,
+        };
+    }
+};
+
+var gdk_changes: std.atomic.Value(u32) = .init(0);
+/// Main thread only.
+var gdk_watched = false;
+
+fn watchGdk() !void {
+    if (gdk_watched) return;
+    _ = gdk.Clipboard.signals.changed.connect(try gdkClipboard(), ?*anyopaque, &onGdkChanged, null, .{});
+    gdk_watched = true;
+}
+
+fn onGdkChanged(_: *gdk.Clipboard, _: ?*anyopaque) callconv(.c) void {
+    _ = gdk_changes.fetchAdd(1, .acq_rel);
+}
 
 const WaylandRead = union(enum) {
     /// No data-control protocol or no selection: use GdkClipboard.

@@ -7,6 +7,16 @@ const gs_common = @import("../global_shortcut/common.zig");
 pub const parseTrigger = gs_common.parseTrigger;
 pub const vkFor = gs_common.vkFor;
 
+/// What `waitModifiersUp` found out.
+pub const ModifierWait = enum {
+    /// No modifier key is down: a synthetic Ctrl+C arrives as Ctrl+C.
+    up,
+    /// Still down when the time was over.
+    held,
+    /// This desktop doesn't tell.
+    unknown,
+};
+
 pub fn isExtendedKey(vk: u16) bool {
     return switch (vk) {
         @as(u16, @intCast(win32.VK_UP)),

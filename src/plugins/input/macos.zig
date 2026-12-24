@@ -23,6 +23,7 @@ extern "c" fn CGEventCreateKeyboardEvent(source: ?CGEventSourceRef, key: u16, do
 extern "c" fn CGEventSetFlags(event: CGEventRef, flags: u64) void;
 extern "c" fn CGEventKeyboardSetUnicodeString(event: CGEventRef, len: c_ulong, chars: [*]const u16) void;
 extern "c" fn CGEventPost(tap: u32, event: CGEventRef) void;
+extern "c" fn CGEventSourceFlagsState(state: i32) u64;
 extern "c" fn CFRelease(obj: *anyopaque) void;
 
 const kCGEventSourceStateHIDSystemState: i32 = 1;
@@ -93,6 +94,17 @@ pub fn typeText(text: []const u8) !void {
             try post(source, 0, false, 0, units);
             i += take;
         }
+    }
+}
+
+pub fn waitModifiersUp(timeout_ms: u32) !common.ModifierWait {
+    var waited: u32 = 0;
+    while (true) : (waited += 5) {
+        const flags = CGEventSourceFlagsState(kCGEventSourceStateHIDSystemState);
+        if (flags & (flag_shift | flag_control | flag_option | flag_command) == 0) return .up;
+        if (waited >= timeout_ms) return .held;
+        var ts: std.c.timespec = .{ .sec = 0, .nsec = 5 * std.time.ns_per_ms };
+        _ = std.c.nanosleep(&ts, &ts);
     }
 }
 

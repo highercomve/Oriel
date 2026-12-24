@@ -54,6 +54,18 @@ pub fn typeText(text: []const u8) !void {
     }
 }
 
+pub fn waitModifiersUp(timeout_ms: u32) !common.ModifierWait {
+    var waited: u32 = 0;
+    while (true) : (waited += 5) {
+        const down = for ([_]c_int{ win32.VK_SHIFT, win32.VK_CONTROL, win32.VK_MENU, win32.VK_LWIN, win32.VK_RWIN }) |vk| {
+            if (win32.GetAsyncKeyState(vk) < 0) break true;
+        } else false;
+        if (!down) return .up;
+        if (waited >= timeout_ms) return .held;
+        win32.Sleep(5);
+    }
+}
+
 /// Synthesize a copy command (Ctrl+C).
 pub fn copy() !void {
     try keyCombo("ctrl+c");

@@ -143,10 +143,11 @@ const UIKit = struct {
 // --- Marshalling --------------------------------------------------------------------
 
 const Call = struct {
-    op: enum { read_text, read_image, write_text, write_image },
+    op: enum { read_text, read_image, write_text, write_image, change_count },
     gpa: std.mem.Allocator = heap.gpa,
     input: []const u8 = "",
     out: ?[]u8 = null,
+    count: u64 = 0,
     err: ?anyerror = null,
 
     fn run(self: *Call) void {
@@ -158,6 +159,7 @@ const Call = struct {
             .read_image => self.out = Pasteboard.readImage(pb, self.gpa) catch |e| return self.fail(e),
             .write_text => Pasteboard.writeText(pb, self.input) catch |e| return self.fail(e),
             .write_image => Pasteboard.writeImage(pb, self.input) catch |e| return self.fail(e),
+            .change_count => self.count = @bitCast(@as(i64, pb.msgSend(c_long, "changeCount", .{}))),
         }
     }
 
@@ -169,6 +171,19 @@ const Call = struct {
 fn dispatchSync(call: *Call) !void {
     try ShellMod.runOnMainThread(Call, call, Call.run);
     if (call.err) |e| return e;
+}
+
+pub const Watch = common.CountingWatch(changeCount, sleepMs);
+
+fn changeCount() anyerror!u64 {
+    var call: Call = .{ .op = .change_count };
+    try dispatchSync(&call);
+    return call.count;
+}
+
+fn sleepMs(ms: u32) void {
+    var ts: std.c.timespec = .{ .sec = 0, .nsec = @as(c_long, ms) * std.time.ns_per_ms };
+    _ = std.c.nanosleep(&ts, &ts);
 }
 
 /// Caller frees.

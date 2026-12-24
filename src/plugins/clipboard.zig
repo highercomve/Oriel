@@ -24,6 +24,20 @@ pub const writeText = impl.writeText;
 pub const writeImage = impl.writeImage;
 pub const check = impl.check;
 
+/// Notices the next change of the clipboard, by any app, also when the new
+/// content equals the old: did a synthetic Ctrl+C copy something?
+///
+///     var watch: oriel.clipboard.Watch = undefined;
+///     try watch.init(gpa); // before the copy
+///     defer watch.deinit();
+///     try oriel.input.copy();
+///     const copied = try watch.changed(400);
+///
+/// Use it on one worker thread, and don't move it after `init`.
+/// `error.Unsupported`: this desktop doesn't tell apps in the background
+/// (Wayland without ext-data-control, Android).
+pub const Watch = impl.Watch;
+
 const impl = switch (target.os) {
     .linux => @import("clipboard/linux.zig"),
     .windows => @import("clipboard/windows.zig"),

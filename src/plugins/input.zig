@@ -26,6 +26,14 @@ pub const keyCombo = impl.keyCombo;
 pub const typeText = impl.typeText;
 pub const copy = impl.copy;
 pub const paste = impl.paste;
+
+pub const ModifierWait = common.ModifierWait;
+
+/// Wait until no modifier key (Ctrl, Alt, Shift, Super) is down, at most
+/// `timeout_ms`. Call it before `copy`, `paste` or `keyCombo` in answer to a
+/// global shortcut: its keys are usually still down, and the app would get
+/// them too (Ctrl+Alt+C, say, for `copy`). Blocks: call it on a worker.
+pub const waitModifiersUp = impl.waitModifiersUp;
 pub const check = impl.check;
 
 test {

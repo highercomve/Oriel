@@ -632,6 +632,8 @@ pub extern "user32" fn LoadImageW(
     cy: c_int,
     fuLoad: UINT,
 ) callconv(.winapi) ?HANDLE;
+pub extern "user32" fn GetAsyncKeyState(vKey: c_int) callconv(.winapi) i16;
+pub extern "user32" fn GetClipboardSequenceNumber() callconv(.winapi) DWORD;
 pub extern "user32" fn OpenClipboard(hWndNewOwner: ?HWND) callconv(.winapi) BOOL;
 pub extern "user32" fn CloseClipboard() callconv(.winapi) BOOL;
 pub extern "user32" fn EmptyClipboard() callconv(.winapi) BOOL;

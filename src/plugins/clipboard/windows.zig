@@ -31,6 +31,16 @@ fn getCfPng() win32.UINT {
     return f;
 }
 
+pub const Watch = common.CountingWatch(sequenceNumber, sleepMs);
+
+fn sequenceNumber() anyerror!u64 {
+    return win32.GetClipboardSequenceNumber();
+}
+
+fn sleepMs(ms: u32) void {
+    win32.Sleep(ms);
+}
+
 fn openClipboard() !void {
     const hwnd = ShellMod.host_hwnd;
     var tries: usize = 0;

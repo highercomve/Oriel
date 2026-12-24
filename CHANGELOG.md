@@ -4,6 +4,22 @@ Notable changes in Oriel releases.
 
 ## [Unreleased]
 
+### Added
+
+- `oriel.input.waitModifiersUp(timeout_ms)`: waits until Ctrl, Alt, Shift and
+  Super are up, before a synthetic key in answer to a global shortcut. Its own
+  keys are usually still down then, and the app would get them too. On Wayland
+  this needs a compositor with wlr-layer-shell.
+- `oriel.clipboard.Watch`: notices the next change of the clipboard by any
+  app, also when the new content equals the old. It tells whether a synthetic
+  Ctrl+C copied anything.
+
+### Fixed
+
+- Wayland: a key of the user's keyboard in the middle of `oriel.input.keyCombo`
+  (and `copy` and `paste`) no longer takes the modifiers off it: the app could
+  get a bare "c" for Ctrl+C.
+
 ## [0.22.1] — 2026-12-24
 
 The first published 0.22 release: v0.22.0 was tagged, but its release was

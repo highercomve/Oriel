@@ -1005,7 +1005,15 @@ fn addOrielModule(
         scanner.addSystemProtocol("staging/ext-data-control/ext-data-control-v1.xml");
         scanner.addCustomProtocol(b.path("protocols/wlr-data-control-unstable-v1.xml"));
         scanner.addCustomProtocol(b.path("protocols/virtual-keyboard-unstable-v1.xml"));
+        // The layer shell's popups refer to xdg-shell.
+        scanner.addSystemProtocol("stable/xdg-shell/xdg-shell.xml");
+        scanner.addCustomProtocol(b.path("protocols/wlr-layer-shell-unstable-v1.xml"));
         scanner.generate("wl_seat", 7);
+        scanner.generate("wl_compositor", 4);
+        scanner.generate("wl_shm", 1);
+        scanner.generate("wl_output", 1);
+        scanner.generate("xdg_wm_base", 1);
+        scanner.generate("zwlr_layer_shell_v1", 1);
         scanner.generate("ext_data_control_manager_v1", 1);
         scanner.generate("zwlr_data_control_manager_v1", 2);
         scanner.generate("zwp_virtual_keyboard_manager_v1", 1);

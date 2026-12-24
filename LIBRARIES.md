@@ -213,8 +213,9 @@ Points 1, 2 and 4 only concern the ghostpen plugins (`input`,
   newer APIs would be missing from the prebuilt set. Prefer running the
   generator in `build.zig` against the system GIR files, and fall back to the
   prebuilt bundle for CI.
-- **Wayland protocol XMLs to vendor:** `virtual-keyboard-unstable-v1.xml` and
-  `wlr-data-control-unstable-v1.xml` (wlr-protocols; the latter is for
+- **Wayland protocol XMLs to vendor:** `virtual-keyboard-unstable-v1.xml`,
+  `wlr-layer-shell-unstable-v1.xml` (`waitModifiersUp`) and
+  `wlr-data-control-unstable-v1.xml` (wlr-protocols; the last is for
   compositors without `ext-data-control-v1`). `ext-data-control-v1` is already
   in `/usr/share/wayland-protocols`.
 - **Updater archives:** `std.compress` (flate/gzip, zstd) + `std.tar` +

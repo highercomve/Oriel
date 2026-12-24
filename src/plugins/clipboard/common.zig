@@ -13,6 +13,59 @@ const win32 = struct {
     const BI_BITFIELDS: u32 = 3;
 };
 
+/// `Watch` for a system that counts the clipboard's changes.
+pub fn CountingWatch(comptime count: fn () anyerror!u64, comptime sleepMs: fn (ms: u32) void) type {
+    return struct {
+        start: u64,
+
+        const Self = @This();
+        const step_ms = 5;
+
+        pub fn init(self: *Self, _: std.mem.Allocator) !void {
+            self.* = .{ .start = try count() };
+        }
+
+        pub fn deinit(_: *Self) void {}
+
+        /// Whether the clipboard changed since `init`; waits up to `timeout_ms`.
+        pub fn changed(self: *Self, timeout_ms: u32) !bool {
+            var waited: u32 = 0;
+            while (true) : (waited += step_ms) {
+                if (try count() != self.start) return true;
+                if (waited >= timeout_ms) return false;
+                sleepMs(step_ms);
+            }
+        }
+    };
+}
+
+test CountingWatch {
+    const Fake = struct {
+        var n: u64 = 7;
+        var slept: u32 = 0;
+        var change_at: ?u32 = null;
+
+        fn count() anyerror!u64 {
+            return n;
+        }
+
+        fn sleep(ms: u32) void {
+            slept += ms;
+            if (change_at) |at| if (slept >= at) {
+                n = 8;
+            };
+        }
+    };
+    var watch: CountingWatch(Fake.count, Fake.sleep) = undefined;
+    try watch.init(std.testing.allocator);
+    defer watch.deinit();
+    try std.testing.expect(!try watch.changed(100));
+    try std.testing.expectEqual(100, Fake.slept); // bounded
+    Fake.change_at = 120;
+    try std.testing.expect(try watch.changed(100));
+    try std.testing.expectEqual(120, Fake.slept); // and no longer than needed
+}
+
 pub const RgbaImage = struct {
     width: u32,
     height: u32,

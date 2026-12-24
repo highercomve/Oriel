@@ -12,6 +12,8 @@ const wl = wayland.client.wl;
 const Globals = @import("../wayland_globals.zig").Globals;
 const oriel = @import("../../oriel.zig");
 const global_shortcut = @import("../global_shortcut/common.zig");
+const common = @import("common.zig");
+const modifiers_wayland = @import("modifiers_wayland.zig");
 
 const xkb = @cImport(@cInclude("xkbcommon/xkbcommon.h"));
 const x11 = @cImport({
@@ -259,11 +261,13 @@ pub fn keyCombo(combo: []const u8) !void {
         _ = wl_input.globals.display.flush();
         sleepMs(10);
 
+        // The modifiers again, in one go with the key: an event of another
+        // keyboard in between makes the compositor switch keymaps, which
+        // resets the app's modifiers, and it would get (and type) a bare "c".
         t += 10;
+        if (mods != 0) wl_input.vk.modifiers(mods, 0, 0, 0);
         wl_input.vk.key(t, ev_key, 1);
-        _ = wl_input.globals.display.flush();
-        sleepMs(10);
-        t += 10;
+        t += 1;
         wl_input.vk.key(t, ev_key, 0);
         _ = wl_input.globals.display.flush();
         sleepMs(10);
@@ -420,6 +424,24 @@ fn sleepMs(ms: u64) void {
         .nsec = @intCast((ms % 1000) * std.time.ns_per_ms),
     };
     _ = std.c.nanosleep(&ts, null);
+}
+
+pub fn waitModifiersUp(timeout_ms: u32) !common.ModifierWait {
+    if (std.c.getenv("WAYLAND_DISPLAY") != null) return modifiers_wayland.wait(std.heap.c_allocator, timeout_ms);
+
+    const disp = x11.XOpenDisplay(null) orelse return .unknown;
+    defer _ = x11.XCloseDisplay(disp);
+    var waited: u32 = 0;
+    while (true) : (waited += 5) {
+        var root: x11.Window = undefined;
+        var child: x11.Window = undefined;
+        var x: [4]c_int = undefined;
+        var mask: c_uint = 0;
+        _ = x11.XQueryPointer(disp, x11.XDefaultRootWindow(disp), &root, &child, &x[0], &x[1], &x[2], &x[3], &mask);
+        if (mask & (x11.ShiftMask | x11.ControlMask | x11.Mod1Mask | x11.Mod4Mask | x11.Mod5Mask) == 0) return .up;
+        if (waited >= timeout_ms) return .held;
+        sleepMs(5);
+    }
 }
 
 /// Synthesize a copy command (Ctrl+C).

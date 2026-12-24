@@ -19,6 +19,19 @@ pub const common = @import("common.zig");
 pub const TextCallback = *const fn (result: anyerror![]const u8, user_data: ?*anyopaque) void;
 pub const ImageCallback = *const fn (result: anyerror!?[]const u8, user_data: ?*anyopaque) void;
 
+/// Android tells only the app in focus about the clipboard.
+pub const Watch = struct {
+    pub fn init(_: *Watch, _: std.mem.Allocator) !void {
+        return error.Unsupported;
+    }
+
+    pub fn deinit(_: *Watch) void {}
+
+    pub fn changed(_: *Watch, _: u32) !bool {
+        return error.Unsupported;
+    }
+};
+
 const Call = struct {
     op: enum { read_text, read_image, write_text, write_image, focused },
     gpa: std.mem.Allocator = heap.gpa,

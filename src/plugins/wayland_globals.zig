@@ -35,6 +35,32 @@ pub const Globals = struct {
         self.display.disconnect();
     }
 
+    /// Handle events until `done(ctx)` holds (true) or `timeout_ms` passed.
+    pub fn waitFor(self: *Globals, ctx: anytype, comptime done: fn (@TypeOf(ctx)) bool, timeout_ms: u32) !bool {
+        const deadline = monotonicMs() + timeout_ms;
+        while (true) {
+            if (self.display.dispatchPending() != .SUCCESS) return error.WaylandDispatch;
+            if (done(ctx)) return true;
+            _ = self.display.flush();
+            const left = deadline - monotonicMs();
+            if (left <= 0) return false;
+            var pfd = [_]std.c.pollfd{.{ .fd = self.display.getFd(), .events = std.c.POLL.IN, .revents = 0 }};
+            const ready = std.c.poll(&pfd, 1, @intCast(left));
+            if (ready < 0) {
+                if (std.posix.errno(ready) == .INTR) continue;
+                return error.Poll;
+            }
+            if (ready == 0) return false;
+            if (self.display.dispatch() != .SUCCESS) return error.WaylandDispatch;
+        }
+    }
+
+    fn monotonicMs() i64 {
+        var ts: std.c.timespec = undefined;
+        _ = std.c.clock_gettime(.MONOTONIC, &ts);
+        return @as(i64, ts.sec) * 1000 + @divTrunc(ts.nsec, std.time.ns_per_ms);
+    }
+
     fn freeList(self: *Globals) void {
         for (self.list.items) |g| self.gpa.free(g.interface);
         self.list.deinit(self.gpa);

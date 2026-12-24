@@ -228,6 +228,14 @@ nothing for 2 s (`error.ClipboardTimeout`) or more than 256 MiB
 up after 5 s (`error.MainThreadTimeout`). Windows retries `OpenClipboard`
 10 times, 10 ms apart, while another app holds it.
 
+### Watch for a change
+
+`oriel.clipboard.Watch` notices the next change by any app, also when the new
+content equals the old: did a synthetic Ctrl+C copy something? See
+[Input](input.md#after-a-global-shortcut) for an example. Use it on one worker
+thread and don't move it after `init`. `error.Unsupported`: Wayland without
+`ext-data-control-v1`, and Android, tell only the app with the focus.
+
 ### Errors
 
 | Error | Where | Meaning |
