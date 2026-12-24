@@ -121,6 +121,24 @@ timeout 180 scripts/wine.sh run .wine-test/smoke/bin/oriel-smoke.exe --auto-quit
 
 See [docs/windows-testing.md](windows-testing.md) for setup details, Proton detection, and known Wine limitations.
 
+### Zigward leak checks
+
+From `examples/system-monitor`, use the same command as CI:
+
+```sh
+zig build test -Dheap_leak_check -Doptimize=ReleaseSafe
+```
+
+The test samples the machine repeatedly, frees each sample, tears down the
+sampler, then fails if Zigward reports live allocations. For a diagnostic app
+build, run `zig build -Dheap_leak_check -Doptimize=ReleaseSafe -p zig-out-leak`
+and close the monitor normally. The default build has leak checks disabled.
+
+Other apps can pass `.heap_leak_check = true` to their Oriel dependency and
+call `try oriel.checkHeapLeaks()` after cleanup, when no thread is using
+`oriel.gpa`. The check reports live allocation counts, including dedicated
+mappings. It covers allocations through the Oriel heap.
+
 ### Process cleanup verification (`test-dev-cleanup`)
 
 `zig build test-dev-cleanup` verifies process tree cleanup for `dev_runner`: when the build runner

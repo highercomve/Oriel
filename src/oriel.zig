@@ -27,6 +27,9 @@ pub const App = @import("core/App.zig");
 /// for what the app allocates too. Except on Android it finds double frees,
 /// overflows and writes after free (docs/development.md, `checked_heap`).
 pub const gpa = @import("core/heap.zig").gpa;
+/// With -Dheap_leak_check, fail if the process-wide Oriel heap has any live
+/// allocations. Call after deferred cleanup and after heap users are idle.
+pub const checkHeapLeaks = @import("core/heap.zig").checkLeaks;
 pub const ipc = @import("core/ipc.zig");
 pub const security = @import("core/security.zig");
 pub const isolation = @import("core/isolation.zig");

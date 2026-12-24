@@ -1452,8 +1452,8 @@
         const meta = await window.oriel.invoke("get_meta");
         if (meta) {
           if (meta.os === "windows") useWindowsWording();
-          const hasGpu = meta.os === "linux" || meta.os === "macos";
-          if (meta.os === "macos") { gpuAmount = "GPU %"; setText($("gpu-amount"), gpuAmount); }
+          const hasGpu = meta.os === "linux" || meta.os === "macos" || meta.os === "windows";
+          if (meta.os === "macos" || meta.os === "windows") { gpuAmount = "GPU %"; setText($("gpu-amount"), gpuAmount); }
           setClass($("view-gpu"), "hidden", !hasGpu);
           if (!hasGpu) { unavailable.add("gpu"); applySettings(); }
           elEngineBadge.textContent = meta.native_ui ? "native_ui" : "WebView";

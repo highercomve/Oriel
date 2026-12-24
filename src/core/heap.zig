@@ -14,13 +14,26 @@
 
 const std = @import("std");
 const target = @import("target.zig");
-const checked = @import("build_options").checked_heap;
+const options = @import("build_options");
+const checked = options.checked_heap;
+const Ward = if (checked) @import("zigward").Ward(.{}) else void;
 
 pub const gpa: std.mem.Allocator = if (checked)
-    @import("zigward").Ward(.{}).allocator
+    Ward.allocator
 else if (target.is_android) std.heap.c_allocator else std.heap.smp_allocator;
 
 /// For the native renderer's tree and text on Linux. malloc gives freed
 /// memory back to the system (Surface trims after big removals), and so does
 /// zigward; `smp_allocator` keeps every page it ever had.
 pub const tree: std.mem.Allocator = if (checked) gpa else std.heap.c_allocator;
+
+/// Run after cleanup, with all threads that use the heap stopped or idle.
+pub fn checkLeaks() error{HeapLeak}!void {
+    if (comptime !options.heap_leak_check) return;
+    const stats = Ward.stats();
+    if (stats.live == 0 and stats.huge == 0) return;
+    std.debug.print("Zigward leak check: {d} live small/medium/sampled allocations, {d} huge allocations ({d} bytes)\n", .{
+        stats.live, stats.huge, stats.huge_bytes,
+    });
+    return error.HeapLeak;
+}

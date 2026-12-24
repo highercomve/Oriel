@@ -4,6 +4,8 @@ Notable changes in Oriel releases.
 
 ## [Unreleased]
 
+## [0.22.0] — 2026-12-24
+
 ### Added
 
 - `oriel.gpa`: the allocator Oriel uses itself, for apps to use too. On desktop
@@ -15,6 +17,10 @@ Notable changes in Oriel releases.
   system's heap is the default.
 - System Monitor: graphics on macOS. A card with the GPU's load, cores and
   memory use, and the GPU processes tab with each process's share of the GPU.
+- System Monitor on Windows shows live GPU load and memory, usage history,
+  and per-process GPU activity.
+- System Monitor runs an opt-in Zigward sampler leak check in CI. The
+  default app build leaves shutdown leak diagnostics disabled.
 - `zig build laws`: checks [LAWS.md](LAWS.md) with
   [ziglaws](https://github.com/highercomve/ziglaws), by breaking the code each
   law protects and making sure a test fails.
@@ -30,6 +36,9 @@ Notable changes in Oriel releases.
 - `.oriel` views: a `<control>` with its own background or border shows them on
   macOS, iOS and Windows, as on Linux. The system's button covered them, white
   on a dark window.
+- The native UI releases its engine registry after the last window closes.
+  Windows releases its font-family cache, and Linux releases GTK surface
+  registry storage and cancels pending page timers.
 - `oriel dev` and `zig build check` work again on Linux for apps drawn with
   `.oriel` views.
 

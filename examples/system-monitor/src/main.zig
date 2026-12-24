@@ -104,6 +104,12 @@ pub const Commands = struct {
 pub const Events = updates.Events;
 
 pub fn main(init: std.process.Init) !u8 {
+    const status = try run(init);
+    if (comptime oriel.options.heap_leak_check) try oriel.checkHeapLeaks();
+    return status;
+}
+
+fn run(init: std.process.Init) !u8 {
     io = init.io;
     sampler = sampler_mod.Sampler.init(oriel.gpa, io);
     sampler_initialized = true;

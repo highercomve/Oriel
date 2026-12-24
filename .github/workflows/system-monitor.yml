@@ -20,6 +20,10 @@ on:
     paths:
       - "examples/system-monitor/**"
       - "src/native_ui/**"
+      - "src/core/heap.zig"
+      - "src/oriel.zig"
+      - "build.zig"
+      - "build.zig.zon"
       - ".github/workflows/system-monitor.yml"
 
 permissions:
@@ -54,8 +58,8 @@ jobs:
       - name: Sampler test (one full sample)
         # Zig's own glibc: the container's crt files can be newer than its linker reads.
         run: zig test src/sampler_linux.zig -lc -target x86_64-linux-gnu -OReleaseSafe
-      - name: Model tests (histories, process filtering and sorting)
-        run: zig build test
+      - name: Model tests and Zigward sampler leak check
+        run: zig build test -Dheap_leak_check -Doptimize=ReleaseSafe
       - name: Native renderer build (for its update files)
         run: zig build -Drenderer=native -Doptimize=ReleaseSafe -p zig-out-native --summary all
       - name: Build (the Oriel renderer, the default)
@@ -102,8 +106,8 @@ jobs:
           if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis -y --no-progress }
       - name: Sampler test (one full sample)
         run: zig test src/sampler_windows.zig -OReleaseSafe
-      - name: Model tests (applications, histories, process filtering and sorting)
-        run: zig build test
+      - name: Model tests and Zigward sampler leak check
+        run: zig build test -Dheap_leak_check -Doptimize=ReleaseSafe
       - name: Native renderer build (for its update files)
         run: zig build -Drenderer=native -Doptimize=ReleaseSafe -p zig-out-native --summary all
       - name: Build (the Oriel renderer, the default)
@@ -155,8 +159,8 @@ jobs:
           echo "ZIG_LOCAL_CACHE_DIR=$d" >> "$GITHUB_ENV"
       - name: Sampler test (one full sample)
         run: zig test src/sampler_macos.zig -OReleaseSafe
-      - name: Model tests (applications, histories, process filtering and sorting)
-        run: zig build test
+      - name: Model tests and Zigward sampler leak check
+        run: zig build test -Dheap_leak_check -Doptimize=ReleaseSafe
       - name: Native renderer build (for its update files)
         run: zig build -Drenderer=native -Doptimize=ReleaseSafe -p zig-out-native --summary all
       - name: Build (the Oriel renderer, the default)

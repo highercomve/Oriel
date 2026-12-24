@@ -30,7 +30,10 @@ pub fn Registry(comptime Engine: type) type {
             try live.put(heap.gpa, e.serial, e);
         }
         pub fn remove(serial: u64) void {
-            _ = live.remove(serial);
+            if (live.remove(serial) and live.count() == 0) {
+                live.deinit(heap.gpa);
+                live = .empty;
+            }
         }
         pub fn get(serial: u64) ?*Engine {
             return live.get(serial);

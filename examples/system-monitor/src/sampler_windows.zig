@@ -18,6 +18,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const tm = @import("telemetry.zig");
 const applications = @import("applications.zig");
+const gpu = @import("gpu_windows.zig");
 
 const Io = std.Io;
 
@@ -331,6 +332,7 @@ pub const Sampler = struct {
     nets: std.ArrayList(NetPrev) = .empty,
     prev_time: ?Io.Clock.Timestamp = null,
     samples: u64 = 0,
+    gpu_sampler: ?gpu.Sampler = null,
 
     pub fn init(gpa: std.mem.Allocator, io: ?Io) Sampler {
         var s = Sampler{
@@ -348,12 +350,13 @@ pub const Sampler = struct {
         if (io) |actual_io| {
             var arena = std.heap.ArenaAllocator.init(gpa);
             defer arena.deinit();
-            _ = s.sample(actual_io, arena.allocator()) catch {};
+            _ = s.sample_with_options(actual_io, arena.allocator(), false, false) catch {};
         }
         return s;
     }
 
     pub fn deinit(s: *Sampler, _: Io) void {
+        if (s.gpu_sampler) |*g| g.deinit();
         s.prev_cores.deinit(s.gpa);
         s.prev_procs.deinit();
         s.curr_procs.deinit();
@@ -474,6 +477,10 @@ pub const Sampler = struct {
     }
 
     pub fn sample(s: *Sampler, io: Io, arena: std.mem.Allocator) !tm.SystemSample {
+        return s.sample_with_options(io, arena, true, true);
+    }
+
+    pub fn sample_with_options(s: *Sampler, io: Io, arena: std.mem.Allocator, include_gpu: bool, include_gpu_processes: bool) !tm.SystemSample {
         const t0 = Io.Clock.Timestamp.now(io, .awake);
         s.samples += 1;
         const dt_s: f64 = if (s.prev_time) |p| @as(f64, @floatFromInt(p.durationTo(t0).raw.toNanoseconds())) / 1e9 else 0;
@@ -511,6 +518,10 @@ pub const Sampler = struct {
 
         const disks = try s.sampleDisks(arena, dt_s);
         const nets = try s.sampleNets(arena, dt_s);
+        const gpus: []tm.GpuSample = if (include_gpu) blk: {
+            if (s.gpu_sampler == null) s.gpu_sampler = gpu.Sampler.init();
+            break :blk try s.gpu_sampler.?.sample(arena, procs.items, include_gpu_processes);
+        } else &.{};
 
         const t1 = Io.Clock.Timestamp.now(io, .awake);
         return .{
@@ -529,6 +540,8 @@ pub const Sampler = struct {
             .disks = disks,
             .net = nets,
             .sensors = &.{},
+            .gpus = gpus,
+            .gpu_processes_sampled = include_gpu and include_gpu_processes,
             .sample_time_ms = @as(f64, @floatFromInt(t0.durationTo(t1).raw.toNanoseconds())) / 1e6,
             .engine = "Win32 + NT native calls (0 spawns, no WMI)",
         };
@@ -943,6 +956,7 @@ test "sampler: 20 samples, and what one holds" {
     std.debug.print("uptime {d} s, {d} processes, {d} threads, {d} running\n", .{ r.uptime_seconds, r.total_processes, r.threads_total, r.running });
     for (r.disks) |d| std.debug.print("disk {s} at {s} ({s}, {s}): {d} / {d}, r {d:.0} B/s w {d:.0} B/s\n", .{ d.name, d.mount, d.fs, d.device, d.used_bytes, d.total_bytes, d.read_bps, d.write_bps });
     for (r.net) |n| std.debug.print("net {s} up={} rx {d:.0} B/s tx {d:.0} B/s, totals {d} / {d}\n", .{ n.name, n.up, n.rx_bps, n.tx_bps, n.rx_total, n.tx_total });
+    for (r.gpus) |g| std.debug.print("gpu {s} {s}: busy {?d}%, dedicated {any}, shared {any}, processes {d}\n", .{ g.id, g.name, g.utilization, g.vram, g.shared_memory, g.process_count });
     for (r.processes[0..@min(8, r.processes.len)]) |p| std.debug.print("proc {d} {s} [{s}] {s} thr {d} cpu {d:.1}% rss {d} | {s}\n", .{ p.pid, p.name, p.user, p.state, p.threads, p.cpu_percent, p.mem_rss_bytes, p.command });
     try std.testing.expect(r.cpu.per_core.len > 0);
     try std.testing.expect(r.mem.total_bytes > 0);

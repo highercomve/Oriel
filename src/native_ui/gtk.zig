@@ -184,6 +184,7 @@ extern fn g_free(p: ?*anyopaque) void;
 extern fn g_idle_add_full(priority: c_int, func: *const fn (?*anyopaque) callconv(.c) c_int, data: ?*anyopaque, notify: ?*anyopaque) c_uint;
 extern fn g_source_remove(id: c_uint) c_int;
 extern fn g_timeout_add(ms: c_uint, func: *const fn (?*anyopaque) callconv(.c) c_int, data: ?*anyopaque) c_uint;
+extern fn g_timeout_add_full(priority: c_int, ms: c_uint, func: *const fn (?*anyopaque) callconv(.c) c_int, data: ?*anyopaque, notify: *const fn (?*anyopaque) callconv(.c) void) c_uint;
 extern fn gtk_widget_add_tick_callback(w: *Widget, func: *const fn (*Widget, *anyopaque, ?*anyopaque) callconv(.c) c_int, data: ?*anyopaque, notify: ?*anyopaque) c_uint;
 extern fn gtk_widget_remove_tick_callback(w: *Widget, id: c_uint) void;
 extern fn gdk_frame_clock_get_frame_time(clock: *anyopaque) i64;
@@ -427,6 +428,8 @@ pub const Surface = struct {
     /// Names the surface for its timers (`surfaces`): one that fires after
     /// the window closed finds nothing.
     token: u64 = 0,
+    /// GLib sources for pending page timers, removed when the surface closes.
+    page_timer_sources: std.ArrayList(c_uint) = .empty,
     /// The page asked for an animation frame (host.vsync), and the frame
     /// clock's tick callback giving it (0: none registered).
     frame_wanted: bool = false,
@@ -601,7 +604,7 @@ pub const Surface = struct {
         next_token += 1;
         // The area's snapshot finds the page by it (snapshotArea).
         g_object_set_data(@ptrCast(area), "oriel-surface", @ptrFromInt(s.token));
-        surfaces.put(gpa, s.token, s) catch |err| {
+        surfaces.put(heap.tree, s.token, s) catch |err| {
             s.engine.destroy();
             return err;
         };
@@ -619,7 +622,12 @@ pub const Surface = struct {
     /// GTK destroys the widgets with the window right after; nothing of
     /// theirs reaches the surface from here on (timers find no token).
     pub fn destroy(s: *Surface) void {
-        _ = surfaces.remove(s.token);
+        if (surfaces.remove(s.token) and surfaces.count() == 0) {
+            surfaces.deinit(heap.tree);
+            surfaces = .empty;
+        }
+        for (s.page_timer_sources.items) |source| _ = g_source_remove(source);
+        s.page_timer_sources.deinit(s.gpa);
         if (gtk_settings_get_default()) |settings| for (&s.theme_handlers) |*h| {
             if (h.* != 0) g_signal_handler_disconnect(settings, h.*);
             h.* = 0;
@@ -763,22 +771,29 @@ fn invoke(ctx: *anyopaque, engine: *Engine, call_id: u32, cmd: []const u8, args_
     s.invoke_fn(s.invoke_ctx, engine, call_id, cmd, args_json);
 }
 
-const TimerData = struct { token: u64, id: u32 };
+const TimerData = struct { token: u64, id: u32, source: c_uint = 0 };
 
 fn addTimer(ctx: *anyopaque, _: *Engine, id: u32, ms: u32) void {
+    const s = surfaceOf(ctx);
+    s.page_timer_sources.ensureUnusedCapacity(s.gpa, 1) catch return;
     const d = heap.gpa.create(TimerData) catch return;
-    d.* = .{ .token = surfaceOf(ctx).token, .id = id };
-    _ = g_timeout_add(ms, onTimer, d);
+    d.* = .{ .token = s.token, .id = id };
+    d.source = g_timeout_add_full(0, ms, onTimer, d, freeTimerData);
+    s.page_timer_sources.appendAssumeCapacity(d.source);
 }
 
 fn onTimer(p: ?*anyopaque) callconv(.c) c_int {
     const d: *TimerData = @ptrCast(@alignCast(p.?));
-    const token = d.token;
-    const id = d.id;
-    heap.gpa.destroy(d);
-    const s = surfaces.get(token) orelse return 0; // the window is gone
-    s.engine.timerFired(id);
+    const s = surfaces.get(d.token) orelse return 0;
+    const index = std.mem.findScalar(c_uint, s.page_timer_sources.items, d.source).?;
+    _ = s.page_timer_sources.swapRemove(index);
+    s.engine.timerFired(d.id);
     return 0;
+}
+
+fn freeTimerData(p: ?*anyopaque) callconv(.c) void {
+    const d: *TimerData = @ptrCast(@alignCast(p.?));
+    heap.gpa.destroy(d);
 }
 
 /// Backend.warm_fonts: the fonts load one per idle moment (low priority:

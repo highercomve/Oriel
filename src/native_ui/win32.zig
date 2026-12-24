@@ -418,6 +418,8 @@ pub const Surface = struct {
     /// The canvas fills `parent`'s client area.
     pub fn create(gpa: std.mem.Allocator, assets: []const engine_mod.Asset, platform_json: [:0]const u8, label: [:0]const u8, url: [:0]const u8, parent: *anyopaque, transparent: bool, invoke_fn: Invoke, invoke_ctx: ?*anyopaque) !*Surface {
         try initShared();
+        font_cache_users += 1;
+        errdefer releaseFontCaches();
         const s = try gpa.create(Surface);
         errdefer gpa.destroy(s);
         const hparent = toHandle(c.HWND, @intFromPtr(parent));
@@ -485,6 +487,7 @@ pub const Surface = struct {
 
     /// The window goes away: the page, its fields and the canvas.
     pub fn destroy(s: *Surface) void {
+        defer releaseFontCaches();
         // The canvas stops reaching the surface first: destroying the
         // fields sends it messages (EN_KILLFOCUS, WM_CTLCOLOR*) while the
         // engine goes away, and its timers die with it below.
@@ -3838,12 +3841,35 @@ fn textLayout(s: *Surface, n: *Node, width: f32, brushes: ?*std.ArrayList(*c.ID2
 /// "default", no font-family set: Times New Roman, as WebView2).
 /// Null-terminated UTF-16, cached by list (at most families_max lists:
 /// a page making up many starts it over). The names are owned for the
-/// process, one per installed family (`installed_names`).
+/// lifetime of the open surfaces, one per installed family (`installed_names`).
 var families: std.StringHashMapUnmanaged([:0]const u16) = .empty;
 const families_max = 256;
 /// Installed families' names by lower-case name (bounded by the fonts
 /// installed: DirectWrite's lookup ignores case).
 var installed_names: std.StringHashMapUnmanaged([:0]const u16) = .empty;
+var font_cache_users: usize = 0;
+
+fn freeFamilyListKeys(gpa: std.mem.Allocator) void {
+    var keys = families.keyIterator();
+    while (keys.next()) |key| gpa.free(key.*);
+}
+
+fn releaseFontCaches() void {
+    font_cache_users -= 1;
+    if (font_cache_users != 0) return;
+
+    const gpa = heap.gpa;
+    freeFamilyListKeys(gpa);
+    families.deinit(gpa);
+    families = .empty;
+    var names = installed_names.iterator();
+    while (names.next()) |entry| {
+        gpa.free(entry.key_ptr.*);
+        gpa.free(entry.value_ptr.*);
+    }
+    installed_names.deinit(gpa);
+    installed_names = .empty;
+}
 
 fn familyOf(list: ?[]const u8, mono: bool) [:0]const u16 {
     const l = list orelse return if (mono) mono_face else sansFace();
@@ -3851,8 +3877,7 @@ fn familyOf(list: ?[]const u8, mono: bool) [:0]const u16 {
     const f = resolveFamily(l) orelse (if (mono) mono_face else sansFace());
     const gpa = heap.gpa;
     if (families.count() >= families_max) {
-        var keys = families.keyIterator();
-        while (keys.next()) |k| gpa.free(k.*);
+        freeFamilyListKeys(gpa);
         families.clearRetainingCapacity();
     }
     const key = gpa.dupe(u8, l) catch return f;
@@ -3885,13 +3910,20 @@ fn resolveFamily(list: []const u8) ?[:0]const u16 {
         // A named family, when it's installed (one copy of its name).
         if (installed_names.get(lower)) |w| return w;
         const gpa = heap.gpa;
-        const w = std.unicode.utf8ToUtf16LeAllocZ(gpa, name) catch continue;
+        const w = std.unicode.utf8ToUtf16LeAllocZ(gpa, name) catch return null;
         if (!installed(w)) {
             gpa.free(w);
             continue;
         }
-        const key = gpa.dupe(u8, lower) catch return w;
-        installed_names.put(gpa, key, w) catch gpa.free(key);
+        const key = gpa.dupe(u8, lower) catch {
+            gpa.free(w);
+            return null;
+        };
+        installed_names.put(gpa, key, w) catch {
+            gpa.free(key);
+            gpa.free(w);
+            return null;
+        };
         return w;
     }
     return null;

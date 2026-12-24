@@ -810,6 +810,9 @@ fn addOrielModule(
     const checked_heap = b.option(bool, "checked_heap", "Use the zigward allocator, which finds memory misuse, as oriel.gpa and for Oriel itself (default: on, except on Android and 32-bit targets)") orelse
         (!target.result.abi.isAndroid() and target.result.ptrBitWidth() == 64);
     options.addOption(bool, "checked_heap", checked_heap);
+    const heap_leak_check = b.option(bool, "heap_leak_check", "Enable Zigward leak checks for tests and diagnostic builds") orelse false;
+    if (heap_leak_check and !checked_heap) fatal("-Dheap_leak_check requires the Zigward heap (-Dchecked_heap=true on supported targets)", .{});
+    options.addOption(bool, "heap_leak_check", heap_leak_check);
     const zig_ui = features.zig_ui;
 
     const is_android = target.result.abi.isAndroid();
@@ -826,8 +829,18 @@ fn addOrielModule(
         .pic = if (is_android) true else null,
     });
     oriel.addOptions("build_options", options);
+    // Sampler tests use the same heap and options without linking the UI.
+    const heap = if (heap_leak_check) b.addModule("oriel_heap", .{
+        .root_source_file = b.path("src/core/heap.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    }) else null;
+    if (heap) |module| module.addOptions("build_options", options);
     if (checked_heap) if (b.lazyDependency("zigward", .{ .target = target, .optimize = optimize })) |zigward| {
-        oriel.addImport("zigward", zigward.module("zigward"));
+        const ward = zigward.module("zigward");
+        oriel.addImport("zigward", ward);
+        if (heap) |module| module.addImport("zigward", ward);
     };
     oriel.addImport("ziglaws", b.dependency("ziglaws", .{}).module("ziglaws"));
     // The stand-in namespaces of modules that are off or missing on the

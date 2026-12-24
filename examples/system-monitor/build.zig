@@ -8,7 +8,9 @@ pub fn build(b: *std.Build) void {
     const optimize = b.standardOptimizeOption(.{});
     const Renderer = enum { webview, native, oriel };
     const renderer = b.option(Renderer, "renderer", "Renderer: oriel (.oriel views, the default), native, or webview") orelse .oriel;
+    const heap_leak_check = b.option(bool, "heap_leak_check", "Check the Zigward heap after sampler tests and clean app shutdown") orelse false;
     const dep = b.dependency("oriel", .{
+        .heap_leak_check = heap_leak_check,
         .target = target,
         .optimize = optimize,
         .checked_heap = b.option(bool, "checked_heap", "zigward, which finds memory misuse, as oriel.gpa (Oriel's default: on, except on Android)"),
@@ -22,7 +24,23 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     }) });
-    b.step("test", "Test histories and process filtering/sorting").dependOn(&b.addRunArtifact(model_tests).step);
+    const test_step = b.step("test", "Test histories, process filtering/sorting and optional heap checks");
+    test_step.dependOn(&b.addRunArtifact(model_tests).step);
+    if (heap_leak_check) {
+        const heap_tests = b.addTest(.{
+            .name = "sampler-heap-test",
+            .filters = &.{"sampler releases the Oriel heap"},
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("src/heap_test.zig"),
+                .target = target,
+                .optimize = optimize,
+                .imports = &.{.{ .name = "oriel_heap", .module = dep.module("oriel_heap") }},
+            }),
+            .use_llvm = true,
+            .use_lld = target.result.ofmt != .macho,
+        });
+        test_step.dependOn(&b.addRunArtifact(heap_tests).step);
+    }
     // The .oriel views, embedded by name (@embedFile("monitor.oriel")):
     // views/ is outside src/, the app module's root.
     const view_names = [_][]const u8{ "monitor", "process", "application", "disk", "gpu", "gpu_process", "settings", "actions", "confirm" };

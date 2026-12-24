@@ -24,10 +24,10 @@ const rows_base: i64 = 10000;
 const disk_base: i64 = 20000;
 const app_rows_base: i64 = 30000;
 /// Where a sampler reports graphics.
-const has_gpu = builtin.os.tag == .linux or builtin.os.tag == .macos;
+const has_gpu = builtin.os.tag == .linux or builtin.os.tag == .macos or builtin.os.tag == .windows;
 /// What a GPU process's row shows: macOS tells its share of the GPU's time,
 /// not its memory.
-const gpu_amount = if (builtin.os.tag == .macos) "GPU %" else "VRAM";
+const gpu_amount = if (builtin.os.tag == .linux) "VRAM" else "GPU %";
 const gpu_base: i64 = 40000;
 const gpu_template: i64 = 17000;
 const gpu_row_template: i64 = 18000;
