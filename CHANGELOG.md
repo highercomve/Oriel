@@ -13,6 +13,8 @@ Notable changes in Oriel releases.
   memory. `.checked_heap = false` on the dependency goes back to
   `smp_allocator`; `true` turns it on for 64-bit Android too, where the
   system's heap is the default.
+- System Monitor: graphics on macOS. A card with the GPU's load, cores and
+  memory use, and the GPU processes tab with each process's share of the GPU.
 - `zig build laws`: checks [LAWS.md](LAWS.md) with
   [ziglaws](https://github.com/highercomve/ziglaws), by breaking the code each
   law protects and making sure a test fails.
@@ -22,6 +24,14 @@ Notable changes in Oriel releases.
 - The updater can't replace the app with, or unpack, a file whose hash wasn't
   checked: the order is now a type, so such code doesn't compile.
 - Oriel's own allocations all go through that heap, on every platform.
+
+### Fixed
+
+- `.oriel` views: a `<control>` with its own background or border shows them on
+  macOS, iOS and Windows, as on Linux. The system's button covered them, white
+  on a dark window.
+- `oriel dev` and `zig build check` work again on Linux for apps drawn with
+  `.oriel` views.
 
 ## [0.21.0] — 2026-12-07
 

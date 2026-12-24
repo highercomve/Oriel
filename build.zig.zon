@@ -12,8 +12,8 @@
         },
         // The allocator behind oriel.gpa (src/core/heap.zig, -Dchecked_heap).
         .zigward = .{
-            .url = "git+https://github.com/highercomve/zigward?ref=v0.1.0#d8e0d433cfc9c6698643ec79e66a6a9585678ea7",
-            .hash = "zigward-0.1.0-IGAKLSqYAQCz0ovhYK1Zf9ixTrTy77t8eOI60vJ4dH5A",
+            .url = "git+https://github.com/highercomve/zigward?ref=v0.1.1#250eafa0fc5861fdd0b84e18f18a4f700261c0e1",
+            .hash = "zigward-0.1.1-IGAKLeahAQDAIp9Ubnmbx-CZrBbSAped4ijuidYRlxwN",
             .lazy = true,
         },
         // zig-gobject v0.3.2 prebuilt bindings (GNOME 50: GTK 4, WebKit 6, JSC 6, Soup 3).
