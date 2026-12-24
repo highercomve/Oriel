@@ -73,6 +73,30 @@ if (window.oriel.platform.os === "macos") {
 await window.oriel.invoke("insert", { text: "Hello" });
 ```
 
+# [After a global shortcut]($heading.id('after-a-global-shortcut'))
+
+When a [global shortcut]($link.page('docs/global-shortcuts')) fires, its keys are still down,
+and the app in front gets them together with what you send: with Ctrl+Alt+A
+held, `copy()` arrives as Ctrl+Alt+C and copies nothing. Wait for them first,
+and check that something was copied:
+
+```zig
+// On a worker: both calls block.
+if (try oriel.input.waitModifiersUp(2500) == .held) return; // given up
+var watch: oriel.clipboard.Watch = undefined;
+try watch.init(gpa);
+defer watch.deinit();
+try oriel.input.copy();
+if (!try watch.changed(400)) return; // nothing selected: the clipboard is old
+const selection = try oriel.clipboard.readText(gpa);
+```
+
+`waitModifiersUp` returns `.up`, `.held` (still down after `timeout_ms`) or
+`.unknown` (this desktop doesn't tell). On Wayland only the surface with the
+focus knows the modifiers, so it takes the focus for a moment with an
+invisible layer surface; that needs wlr-layer-shell (Hyprland, Sway, other
+wlroots compositors). X11, Windows and macOS are asked directly.
+
 # [How it works]($heading.id('how-it-works'))
 
 >[]($block.attrs("mermaid"))

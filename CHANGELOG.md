@@ -4,6 +4,8 @@ Notable changes in Oriel releases.
 
 ## [Unreleased]
 
+## [0.22.2] — 2026-12-24
+
 ### Added
 
 - `oriel.input.waitModifiersUp(timeout_ms)`: waits until Ctrl, Alt, Shift and
