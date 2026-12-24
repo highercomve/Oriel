@@ -12,6 +12,7 @@
 //!     }
 
 const std = @import("std");
+const ziglaws = @import("ziglaws");
 const Scanner = @import("wayland").Scanner;
 const ggml = @import("build/ggml.zig");
 const android_build = @import("build/android.zig");
@@ -178,6 +179,7 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("src/updater_core.zig"),
         .target = target,
         .optimize = optimize,
+        .imports = &.{.{ .name = "ziglaws", .module = b.dependency("ziglaws", .{}).module("ziglaws") }},
     });
 
     // -Dkokoro: espeak-ng's compiled runtime data (build/espeak_data.zig),
@@ -381,6 +383,8 @@ pub fn build(b: *std.Build) void {
     // zig-out/bin/dom_bench tools/dom_bench/bench.js [linkedom bundle].
     {
         const qjs = b.path("src/native_ui/vendor/quickjs-ng");
+        const dom_options = b.addOptions();
+        dom_options.addOption(bool, "checked_heap", false);
         const dom_lib = b.addLibrary(.{
             .name = "nui_dom",
             .linkage = .static,
@@ -391,6 +395,7 @@ pub fn build(b: *std.Build) void {
                 .link_libc = true,
             }),
         });
+        dom_lib.root_module.addOptions("build_options", dom_options);
         const dom_bench = b.addExecutable(.{
             .name = "dom_bench",
             .root_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true }),
@@ -445,6 +450,13 @@ pub fn build(b: *std.Build) void {
         wasm.rdynamic = true;
         b.step("interaction-wasm", "Build the input rules for the runtime's Node tests").dependOn(&b.addInstallArtifact(wasm, .{}).step);
     }
+
+    // LAWS.md: runs each law's tests, then breaks the code it protects.
+    _ = ziglaws.addLawsStep(b, .{
+        .suites = &.{.{ .name = "oriel", .root = "src/laws_tests.zig" }},
+        .imports = &.{.{ .name = "ziglaws", .path = b.dependency("ziglaws", .{}).path("src/ziglaws.zig") }},
+        .exclude = &.{ "examples", "site", "assets", "android", "zig-pkg", "public" },
+    });
 
     const test_step = b.step("test", "Run unit tests");
     if (runs_tests) {
@@ -644,6 +656,7 @@ fn addCli(
         .root_source_file = b.path("src/updater_core.zig"),
         .target = cli_target,
         .optimize = if (b.user_input_options.contains("optimize")) optimize else .ReleaseSafe,
+        .imports = &.{.{ .name = "ziglaws", .module = b.dependency("ziglaws", .{}).module("ziglaws") }},
     });
     const package_metadata_cli = b.createModule(.{
         .root_source_file = b.path("tools/package/metadata.zig"),
@@ -667,6 +680,7 @@ fn addCli(
         .root_source_file = b.path("src/updater_core.zig"),
         .target = target,
         .optimize = optimize,
+        .imports = &.{.{ .name = "ziglaws", .module = b.dependency("ziglaws", .{}).module("ziglaws") }},
     });
     const package_metadata_test = b.createModule(.{
         .root_source_file = b.path("tools/package/metadata.zig"),
@@ -791,6 +805,11 @@ fn addOrielModule(
     // (src/native_ui/prof.zig); compiled out without it.
     const native_ui_prof = b.option(bool, "native_ui_prof", "Log the native renderer's stage timings (src/native_ui/prof.zig)") orelse false;
     options.addOption(bool, "native_ui_prof", native_ui_prof);
+    // -Dchecked_heap: `oriel.gpa` is zigward (src/core/heap.zig). Android's own
+    // heap checks frees too, and gives memory back when the system asks.
+    const checked_heap = b.option(bool, "checked_heap", "Use the zigward allocator, which finds memory misuse, as oriel.gpa and for Oriel itself (default: on, except on Android and 32-bit targets)") orelse
+        (!target.result.abi.isAndroid() and target.result.ptrBitWidth() == 64);
+    options.addOption(bool, "checked_heap", checked_heap);
     const zig_ui = features.zig_ui;
 
     const is_android = target.result.abi.isAndroid();
@@ -807,6 +826,10 @@ fn addOrielModule(
         .pic = if (is_android) true else null,
     });
     oriel.addOptions("build_options", options);
+    if (checked_heap) if (b.lazyDependency("zigward", .{ .target = target, .optimize = optimize })) |zigward| {
+        oriel.addImport("zigward", zigward.module("zigward"));
+    };
+    oriel.addImport("ziglaws", b.dependency("ziglaws", .{}).module("ziglaws"));
     // The stand-in namespaces of modules that are off or missing on the
     // target (`oriel.<module>.available = false`), from the facades' pub
     // decls (tools/module_shims.zig).

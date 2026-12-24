@@ -25,6 +25,7 @@ pub fn build(b: *std.Build) void {
     const dep = b.dependency("oriel", .{
         .target = target,
         .optimize = optimize,
+        .checked_heap = b.option(bool, "checked_heap", "zigward, which finds memory misuse, as oriel.gpa (Oriel's default: on, except on Android)"),
         // What the app uses, for every target: where a module doesn't exist
         // (a tray, the window menu or typing into other apps on phones),
         // `oriel.<module>.available` is false and the code under it isn't

@@ -116,7 +116,7 @@ pub const Commands = struct {
 
     /// Counts in the store: survives restarts.
     pub fn launches(_: std.mem.Allocator) !i64 {
-        var store = try oriel.store.Store.open(std.heap.smp_allocator, app_id, "hello");
+        var store = try oriel.store.Store.open(oriel.gpa, app_id, "hello");
         defer store.deinit();
         const n = (store.getInt("launches", i64) orelse 0) + 1;
         try store.set("launches", n);
@@ -394,7 +394,7 @@ fn swiftExtension() bool {
 }
 
 fn setup() !void {
-    const gpa = std.heap.smp_allocator;
+    const gpa = oriel.gpa;
     if (echo_ext.available()) {
         oriel.extensions.expose("showcase.echo", .{ .methods = &.{"reverse"}, .filter = checkEcho });
         echo_ext.onEvent(onEchoEvent);
@@ -460,7 +460,7 @@ fn onDeepLink(url: []const u8) void {
     events.emit(.link, .{ .url = url });
     var buf: [2048]u8 = undefined;
     const text = notes.textFromLink(url, &buf) orelse return;
-    var arena: std.heap.ArenaAllocator = .init(std.heap.smp_allocator);
+    var arena: std.heap.ArenaAllocator = .init(oriel.gpa);
     defer arena.deinit();
     const list = notes.add(arena.allocator(), text) catch |err| return std.log.err("deep link note: {s}", .{@errorName(err)});
     std.log.info("deep link added note: '{s}'", .{text});

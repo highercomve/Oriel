@@ -4,6 +4,7 @@
 //! global shortcut routing, tray icon interaction, and menu commands.
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const win32 = @import("win32.zig");
 const single_instance_mutex = @import("single_instance.zig");
 const webview2 = @import("webview2.zig");
@@ -94,7 +95,7 @@ pub fn dispatchWithCleanup(
         if (cleanup) |c| c(ctx) else log.warn("dispatchToMainThread: dropped a task queued after shutdown", .{});
         return;
     }
-    task_queue.append(std.heap.smp_allocator, .{ .run_fn = func, .ctx = ctx, .cleanup_fn = cleanup }) catch {
+    task_queue.append(heap.gpa, .{ .run_fn = func, .ctx = ctx, .cleanup_fn = cleanup }) catch {
         win32.ReleaseSRWLockExclusive(&task_mutex);
         log.err("dispatchToMainThread failed: out of memory", .{});
         if (cleanup) |c| c(ctx);
@@ -117,7 +118,7 @@ fn takeTasks() ?[]Task {
     win32.AcquireSRWLockExclusive(&task_mutex);
     defer win32.ReleaseSRWLockExclusive(&task_mutex);
     if (task_queue.items.len == 0) return null;
-    return task_queue.toOwnedSlice(std.heap.smp_allocator) catch {
+    return task_queue.toOwnedSlice(heap.gpa) catch {
         log.err("processDispatchQueue failed: out of memory", .{});
         return null;
     };
@@ -125,7 +126,7 @@ fn takeTasks() ?[]Task {
 
 pub fn processDispatchQueue() void {
     const tasks = takeTasks() orelse return;
-    defer std.heap.smp_allocator.free(tasks);
+    defer heap.gpa.free(tasks);
     for (tasks) |t| t.run_fn(t.ctx);
 }
 
@@ -135,7 +136,7 @@ pub fn processDispatchQueue() void {
 /// may queue another one.
 fn drainAtShutdown() void {
     while (takeTasks()) |tasks| {
-        defer std.heap.smp_allocator.free(tasks);
+        defer heap.gpa.free(tasks);
         for (tasks) |t| {
             if (t.cleanup_fn) |c| c(t.ctx) else t.run_fn(t.ctx);
         }
@@ -536,7 +537,7 @@ pub fn Shell(comptime api: App.Api, comptime config: App.Config) type {
         /// `on_second_instance` gets every argument and decides what to show;
         /// without one, the main window comes back.
         fn onSecondInstance(json: []const u8) void {
-            const gpa = std.heap.smp_allocator;
+            const gpa = heap.gpa;
             const parsed = decodeArgs(gpa, json) catch |err| {
                 log.warn("second launch: bad arguments ({s})", .{@errorName(err)});
                 return;
@@ -564,7 +565,7 @@ pub fn Shell(comptime api: App.Api, comptime config: App.Config) type {
         }
 
         pub fn run(io: std.Io) u8 {
-            const gpa = std.heap.smp_allocator;
+            const gpa = heap.gpa;
             const app_id = if (config.app.dev != null) config.app.id ++ ".Dev" else config.app.id;
             defer single_instance_mutex.release();
 

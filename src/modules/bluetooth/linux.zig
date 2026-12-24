@@ -15,6 +15,7 @@
 //! of Oriel's GIO code does. Flatpak needs `--system-talk-name=org.bluez`.
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const glib = @import("glib");
 const gobject = @import("gobject");
 const gio = @import("gio");
@@ -60,7 +61,7 @@ pub fn advertise(ad: Advertisement) common.Error!Handle {
     if (!adapter.powered) return error.AdapterOff;
 
     const info = interfaceInfo() orelse return error.Failed;
-    const gpa = std.heap.smp_allocator;
+    const gpa = heap.gpa;
     const handle = nextHandle();
     var path_buf: [path_prefix.len + 16]u8 = undefined;
     const path = objectPath(&path_buf, handle);
@@ -97,7 +98,7 @@ pub fn advertise(ad: Advertisement) common.Error!Handle {
 /// (or already stopped) handle is ignored.
 pub fn stop(handle: Handle) void {
     const slot = take(handle) orelse return;
-    defer std.heap.smp_allocator.free(slot.adapter);
+    defer heap.gpa.free(slot.adapter);
     var path_buf: [path_prefix.len + 16]u8 = undefined;
     var args = [_]*glib.Variant{glib.Variant.newObjectPath(objectPath(&path_buf, handle))};
     // Fire and forget: if the register reply is still pending, BlueZ can't
@@ -365,7 +366,7 @@ const Object = struct {
 fn freeObject(data: ?*anyopaque) callconv(.c) void {
     const object: *Object = @ptrCast(@alignCast(data));
     object.props.unref();
-    std.heap.smp_allocator.destroy(object);
+    heap.gpa.destroy(object);
 }
 
 /// A live advertisement.
@@ -413,7 +414,7 @@ fn contains(handle: Handle) bool {
 fn drop(handle: Handle) bool {
     const slot = take(handle) orelse return false;
     _ = slot.conn.unregisterObject(slot.reg);
-    std.heap.smp_allocator.free(slot.adapter);
+    heap.gpa.free(slot.adapter);
     return true;
 }
 

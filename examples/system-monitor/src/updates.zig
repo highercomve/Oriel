@@ -22,7 +22,7 @@ const build_info = @import("monitor_build");
 
 const updater = oriel.updater;
 const log = std.log.scoped(.updates);
-const gpa = std.heap.smp_allocator;
+const gpa = oriel.gpa;
 
 pub const version: []const u8 = build_info.version;
 pub const renderer: []const u8 = build_info.renderer;

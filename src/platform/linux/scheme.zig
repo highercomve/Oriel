@@ -6,6 +6,7 @@
 //! (`isolation.servePage`, a key minted for the requesting webview).
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const glib = @import("glib");
 const gio = @import("gio");
 const webkit = @import("webkit");
@@ -54,7 +55,7 @@ pub fn Scheme(comptime config: App.Config, comptime local: security.Local, compt
                 headers.append("Content-Type", a.mime);
                 headers.append("X-Content-Type-Options", "nosniff");
                 // The page's own inline scripts (and styles) are allowed by hash.
-                const gpa = std.heap.smp_allocator;
+                const gpa = heap.gpa;
                 const page_csp: ?[:0]u8 = if (csp_z) |c| csp_mod.withHashes(gpa, c, a.script_hashes, a.style_hashes) catch null else null;
                 defer if (page_csp) |p| gpa.free(p);
                 if (page_csp orelse csp_z) |csp| headers.append("Content-Security-Policy", csp);
@@ -75,7 +76,7 @@ pub fn Scheme(comptime config: App.Config, comptime local: security.Local, compt
         /// The isolation page, with a fresh key for the requesting webview;
         /// nothing else on that host.
         fn serveIsolation(request: *webkit.URISchemeRequest, path: []const u8) void {
-            const gpa = std.heap.smp_allocator;
+            const gpa = heap.gpa;
             const page: ?[]u8 = if (isolation.isPagePath(path))
                 isolation.servePage(gpa, config.app.isolation, local, @intFromPtr(request.getWebView())) catch null
             else

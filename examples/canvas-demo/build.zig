@@ -8,6 +8,7 @@ pub fn build(b: *std.Build) void {
     const dep = b.dependency("oriel", .{
         .target = target,
         .optimize = optimize,
+        .checked_heap = b.option(bool, "checked_heap", "zigward, which finds memory misuse, as oriel.gpa (Oriel's default: on, except on Android)"),
         .native_ui = b.option(bool, "native_ui", "Draw the page with native widgets instead of a WebView (experimental)") orelse false,
     });
     _ = oriel.addApp(b, dep, .{

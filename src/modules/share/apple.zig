@@ -7,6 +7,7 @@
 //! UIActivityViewController (iOS), from the main window.
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const builtin = @import("builtin");
 const oriel = @import("../../oriel.zig");
 const common = @import("common.zig");
@@ -18,7 +19,7 @@ const ShellMod = if (is_macos) @import("../../platform/macos/Shell.zig") else @i
 const Object = apple.Object;
 
 const log = std.log.scoped(.share);
-const gpa = std.heap.smp_allocator;
+const gpa = heap.gpa;
 const received = &common.received;
 
 /// Shares received and not released: id -> its files' handles. Main thread.

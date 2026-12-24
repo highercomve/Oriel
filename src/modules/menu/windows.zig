@@ -1,6 +1,7 @@
 //! Windows native application menu bar (Win32 HMENU + ACCEL).
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const win32 = @import("../../platform/windows/win32.zig");
 const ShellMod = @import("../../platform/windows/Shell.zig");
 const App = @import("../../core/App.zig");
@@ -155,7 +156,7 @@ fn buildMenuTree(
 fn attachMenuToWindow(hwnd: win32.HWND) void {
     if (saved_items.len == 0) return;
 
-    var temp_arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
+    var temp_arena = std.heap.ArenaAllocator.init(heap.gpa);
     defer temp_arena.deinit();
     const a = temp_arena.allocator();
 
@@ -210,7 +211,7 @@ fn runSetMenuAction(params: *SetMenuParams) void {
 }
 
 fn setMenuDirect(items: []const MenuItem, on_action: ActionCallback) !void {
-    var new_arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
+    var new_arena = std.heap.ArenaAllocator.init(heap.gpa);
     errdefer new_arena.deinit();
     const a = new_arena.allocator();
 

@@ -5,6 +5,7 @@
 //! and close requests.
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const gtk = @import("gtk");
 const build_opts = @import("build_options");
 /// -Dnative_ui links no WebKitGTK: a window's `web_view` is always null
@@ -120,7 +121,7 @@ pub fn postCloseWindow(handle: WindowHandle) void {
     internal.windows_mutex.lock();
     const label_copy = for (internal.windows_list.items) |w| {
         if (w.handle.eql(handle)) {
-            break std.heap.smp_allocator.dupeZ(u8, w.label) catch {
+            break heap.gpa.dupeZ(u8, w.label) catch {
                 internal.windows_mutex.unlock();
                 return;
             };
@@ -132,14 +133,14 @@ pub fn postCloseWindow(handle: WindowHandle) void {
     internal.windows_mutex.unlock();
 
     if (glib.idleAdd(&idleCloseWindow, label_copy.ptr) == 0) {
-        std.heap.smp_allocator.free(label_copy);
+        heap.gpa.free(label_copy);
     }
 }
 
 fn idleCloseWindow(data: ?*anyopaque) callconv(.c) c_int {
     const label_ptr: [*:0]const u8 = @ptrCast(@alignCast(data orelse return 0));
     const label = std.mem.span(label_ptr);
-    defer std.heap.smp_allocator.free(label_ptr[0 .. label.len + 1]);
+    defer heap.gpa.free(label_ptr[0 .. label.len + 1]);
 
     internal.ensureWindowsMutex();
     internal.windows_mutex.lock();
@@ -305,7 +306,7 @@ pub fn WindowCreator(
 
         pub fn createWindow(options: App.WindowOptions, win_inst: *App.Window) anyerror!WindowHandle {
             const app = internal.gtk_app orelse return error.AppNotRunning;
-            const gpa = std.heap.smp_allocator;
+            const gpa = heap.gpa;
 
             // Resolve before any GTK object exists: a rejected URL must not
             // leave a window behind with a close handler on a freed win_inst.
@@ -393,11 +394,8 @@ pub fn WindowCreator(
         /// -Dnative_ui: the page's HTML, CSS and JS run on the native renderer
         /// (QuickJS, Yoga, Cairo/Pango and GTK fields), no WebKit.
         fn createNativeWindow(window: *gtk.Window, app_window: *gtk.ApplicationWindow, options: App.WindowOptions, win_inst: *App.Window) anyerror!WindowHandle {
-            // malloc, not smp_allocator: freed tree/text memory goes back to
-            // the system (Surface trims after big removals); smp_allocator
-            // keeps every page it ever had.
             const surface = try native_gtk.Surface.create(
-                std.heap.c_allocator,
+                heap.tree,
                 config.app.assets,
                 @import("../../core/features.zig").platform_json,
                 options.label,
@@ -524,10 +522,10 @@ pub fn WindowCreator(
                         var label_buf: [32]u8 = undefined;
                         const label = std.fmt.bufPrint(&label_buf, "win-{d}", .{id}) catch return 1;
                         const uri_span = std.mem.span(uri);
-                        const label_z = std.heap.smp_allocator.dupeZ(u8, label) catch return 1;
-                        defer std.heap.smp_allocator.free(label_z);
-                        const uri_z = std.heap.smp_allocator.dupeZ(u8, uri_span) catch return 1;
-                        defer std.heap.smp_allocator.free(uri_z);
+                        const label_z = heap.gpa.dupeZ(u8, label) catch return 1;
+                        defer heap.gpa.free(label_z);
+                        const uri_z = heap.gpa.dupeZ(u8, uri_span) catch return 1;
+                        defer heap.gpa.free(uri_z);
                         _ = App.openWindow(.{
                             .label = label_z,
                             .url = uri_z,

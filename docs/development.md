@@ -165,6 +165,29 @@ oriel desktop-entry            # for oriel dev (the .Dev id)
 oriel desktop-entry --release  # for oriel run
 ```
 
+### Find memory misuse
+
+Allocate with `oriel.gpa`, the allocator Oriel uses itself. On desktop and iOS
+it is [zigward](https://github.com/highercomve/zigward), which stops the app at
+a double free, a free with a wrong pointer or length, a write past the end of
+an allocation and most writes after a free, naming the problem. That holds in
+release builds too.
+
+It covers what goes through `oriel.gpa`, not `init.gpa`, other allocators or
+memory from C libraries.
+
+Android uses the system's heap, which has checks of its own. To choose
+yourself, set `checked_heap` on the dependency: `false` for
+`std.heap.smp_allocator`, `true` for zigward on Android as well (64-bit only).
+
+```zig
+const dep = b.dependency("oriel", .{
+    .target = target,
+    .optimize = optimize,
+    .checked_heap = false,
+});
+```
+
 ### Run the app headless (Oriel's own tests)
 
 In the Oriel repository, `scripts/headless.sh` runs a GUI program on a

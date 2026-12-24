@@ -500,7 +500,7 @@ pub fn WindowCreator(
             }) orelse false;
             if (!ok) return error.CreateWindowFailed;
             if (comptime build_opts.native_ui) {
-                _ = native.create(std.heap.smp_allocator, id, config.app.assets, @import("../../core/features.zig").platform_json, options.label, options.url orelse "index.html", BridgeImpl.nativeInvoke, win_inst) catch |err| {
+                _ = native.create(heap.gpa, id, config.app.assets, @import("../../core/features.zig").platform_json, options.label, options.url orelse "index.html", BridgeImpl.nativeInvoke, win_inst) catch |err| {
                     log.err("native ui: cannot start the page ({s})", .{@errorName(err)});
                     _ = runtime.call(.void, "destroyWindow", "(I)V", .{@as(i32, @intCast(id))});
                     return err;

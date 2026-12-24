@@ -5,6 +5,7 @@
 //! and asynchronous replies via WebKit's ScriptMessageReply mechanism.
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const glib = @import("glib");
 const gobject = @import("gobject");
 const build_opts = @import("build_options");
@@ -65,7 +66,7 @@ const EvalTask = struct {
 };
 
 pub fn evalJs(target: ?@import("window.zig").WindowHandle, script: [:0]const u8) void {
-    const gpa = std.heap.smp_allocator;
+    const gpa = heap.gpa;
     const script_copy = gpa.dupeZ(u8, script) catch return;
 
     const task = gpa.create(EvalTask) catch {
@@ -87,8 +88,8 @@ pub fn evalJs(target: ?@import("window.zig").WindowHandle, script: [:0]const u8)
 fn evalScriptTask(data: ?*anyopaque) callconv(.c) c_int {
     const task: *EvalTask = @ptrCast(@alignCast(data));
     defer {
-        std.heap.smp_allocator.free(task.script);
-        std.heap.smp_allocator.destroy(task);
+        heap.gpa.free(task.script);
+        heap.gpa.destroy(task);
     }
     if (task.target) |v| {
         internal.ensureWindowsMutex();
@@ -110,7 +111,7 @@ fn evalScriptTask(data: ?*anyopaque) callconv(.c) c_int {
         var engines: NativeEngines = .{};
         internal.ensureWindowsMutex();
         internal.windows_mutex.lock();
-        _ = engines.reserve(std.heap.smp_allocator, internal.windows_list.items.len);
+        _ = engines.reserve(heap.gpa, internal.windows_list.items.len);
         for (internal.windows_list.items) |win| {
             // Only to pages the bridge serves (any other could read it).
             if (win.handle.web_view) |view| if (viewGetsEvents(view, win.label)) {
@@ -132,7 +133,7 @@ const EvalByLabelTask = struct {
 };
 
 pub fn evalJsByLabel(label: [:0]const u8, script: [:0]const u8) void {
-    const gpa = std.heap.smp_allocator;
+    const gpa = heap.gpa;
     const label_copy = gpa.dupeZ(u8, label) catch return;
     const script_copy = gpa.dupeZ(u8, script) catch {
         gpa.free(label_copy);
@@ -158,12 +159,12 @@ pub fn evalJsByLabel(label: [:0]const u8, script: [:0]const u8) void {
 fn evalScriptByLabelTask(data: ?*anyopaque) callconv(.c) c_int {
     const task: *EvalByLabelTask = @ptrCast(@alignCast(data));
     defer {
-        std.heap.smp_allocator.free(task.label);
-        std.heap.smp_allocator.free(task.script);
-        std.heap.smp_allocator.destroy(task);
+        heap.gpa.free(task.label);
+        heap.gpa.free(task.script);
+        heap.gpa.destroy(task);
     }
     var engines: NativeEngines = .{};
-    _ = engines.reserve(std.heap.smp_allocator, 1);
+    _ = engines.reserve(heap.gpa, 1);
     internal.ensureWindowsMutex();
     internal.windows_mutex.lock();
     var web_view: ?*webkit.WebView = null;
@@ -230,7 +231,7 @@ pub fn Bridge(
         };
 
         pub fn setupUserContent(view: *webkit.WebView, label: [:0]const u8) void {
-            const gpa = std.heap.smp_allocator;
+            const gpa = heap.gpa;
             const content = view.getUserContentManager();
 
             const label_json = std.json.Stringify.valueAlloc(gpa, label, .{}) catch return;
@@ -265,7 +266,7 @@ pub fn Bridge(
         /// main loop, never inside the call that asked.
         pub fn nativeInvoke(ctx: ?*anyopaque, engine: *native.Engine, call_id: u32, cmd: []const u8, args_json: []const u8) void {
             const win: *App.Window = @ptrCast(@alignCast(ctx.?));
-            const gpa = std.heap.smp_allocator;
+            const gpa = heap.gpa;
             var arena_state = std.heap.ArenaAllocator.init(gpa);
             defer arena_state.deinit();
             const arena = arena_state.allocator();
@@ -305,7 +306,7 @@ pub fn Bridge(
             }
 
             fn postFor(engine: *native.Engine, serial: u64, call_id: u32, ok: bool, text: []const u8) void {
-                const gpa = std.heap.smp_allocator;
+                const gpa = heap.gpa;
                 const r = gpa.create(NativeReply) catch return;
                 r.* = .{ .engine = engine, .serial = serial, .call_id = call_id, .ok = ok, .text = gpa.dupe(u8, text) catch {
                     gpa.destroy(r);
@@ -322,15 +323,15 @@ pub fn Bridge(
                 const engine = self.engine;
                 const serial = self.serial;
                 const call_id = self.call_id;
-                std.heap.smp_allocator.destroy(self);
+                heap.gpa.destroy(self);
                 if (err_name) |e| postFor(engine, serial, call_id, false, e) else postFor(engine, serial, call_id, true, res orelse "null");
             }
 
             fn idle(data: ?*anyopaque) callconv(.c) c_int {
                 const self: *NativeReply = @ptrCast(@alignCast(data));
                 defer {
-                    std.heap.smp_allocator.free(self.text);
-                    std.heap.smp_allocator.destroy(self);
+                    heap.gpa.free(self.text);
+                    heap.gpa.destroy(self);
                 }
                 // The window closed while the command ran: nobody to answer.
                 if (!nativeEngineAlive(self.engine, self.serial)) return 0;
@@ -354,7 +355,7 @@ pub fn Bridge(
                 return 1;
             }
 
-            var parse_arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
+            var parse_arena = std.heap.ArenaAllocator.init(heap.gpa);
             defer parse_arena.deinit();
             const temp_alloc = parse_arena.allocator();
 
@@ -368,7 +369,7 @@ pub fn Bridge(
             const caller_win = @import("window.zig").getWindowByView(view);
             const win_label: ?[]const u8 = if (caller_win) |w| w.label else null;
             const transport: Transport = .{ .reply = reply, .context = value.getContext() };
-            Dispatch.run(transport, std.heap.smp_allocator, temp_alloc, message_request, req_slice, page_url, win_label, @intFromPtr(view)) catch |err| {
+            Dispatch.run(transport, heap.gpa, temp_alloc, message_request, req_slice, page_url, win_label, @intFromPtr(view)) catch |err| {
                 transport.settle(null, ipc.errorText(err));
             };
             return 1;

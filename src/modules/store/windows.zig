@@ -6,6 +6,7 @@
 //! and atomically renaming with MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH).
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const win32 = @import("../../platform/windows/win32.zig");
 const oriel = @import("../../oriel.zig");
 const common = @import("common.zig");
@@ -101,7 +102,7 @@ fn windowsReadFile(gpa: std.mem.Allocator, path: [:0]const u8) !?[]u8 {
 }
 
 fn windowsWriteFileAtomic(path: [:0]const u8, bytes: []const u8) !void {
-    const gpa = std.heap.smp_allocator;
+    const gpa = heap.gpa;
     const pid = win32.GetCurrentProcessId();
     const seq = temp_counter.fetchAdd(1, .monotonic);
     const tmp_path = try std.fmt.allocPrint(gpa, "{s}.tmp.{d}.{d}", .{ path, pid, seq });

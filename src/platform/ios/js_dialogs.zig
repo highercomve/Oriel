@@ -15,6 +15,7 @@
 //! the blocks, so no retain cycle.
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const apple = @import("../apple/apple.zig");
 const window = @import("window.zig");
 
@@ -93,7 +94,7 @@ fn actionCopy(dst: *apple.BlockLiteral, src: *apple.BlockLiteral) callconv(.c) v
     const to: *apple.ManagedBlock = @ptrCast(@alignCast(dst));
     to.ctx = null;
     const p: *Pending = @ptrCast(@alignCast(from.ctx orelse return));
-    const own = std.heap.smp_allocator.create(Pending) catch return;
+    const own = heap.gpa.create(Pending) catch return;
     own.* = p.*;
     p.shared.refs += 1;
     to.ctx = own;
@@ -109,9 +110,9 @@ fn actionDispose(src: *apple.BlockLiteral) callconv(.c) void {
     if (shared.refs == 0) {
         if (!shared.done) answer(p.kind, p.handler, false, null);
         apple.releaseBlock(p.handler);
-        std.heap.smp_allocator.destroy(shared);
+        heap.gpa.destroy(shared);
     }
-    std.heap.smp_allocator.destroy(p);
+    heap.gpa.destroy(p);
 }
 
 const UIAlertControllerStyleAlert: isize = 1;
@@ -149,7 +150,7 @@ fn show(kind: Kind, view_id: apple.id, message: apple.id, default_text: apple.id
         title, Object{ .value = message }, UIAlertControllerStyleAlert,
     }).retain();
     defer alert.release();
-    const shared = std.heap.smp_allocator.create(Shared) catch {
+    const shared = heap.gpa.create(Shared) catch {
         answer(kind, handler, false, null);
         apple.releaseBlock(handler);
         return;
@@ -171,7 +172,7 @@ fn show(kind: Kind, view_id: apple.id, message: apple.id, default_text: apple.id
         // No action could be added: answer like a dismissed dialog.
         answer(kind, handler, false, null);
         apple.releaseBlock(handler);
-        std.heap.smp_allocator.destroy(shared);
+        heap.gpa.destroy(shared);
         return;
     }
     controller.msgSend(void, "presentViewController:animated:completion:", .{ alert, apple.boolean(true), @as(apple.id, null) });

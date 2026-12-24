@@ -4,6 +4,7 @@
 //! main-thread event loop dispatch, and application menubar integration.
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const glib = @import("glib");
 const gio = @import("gio");
 const gobject = @import("gobject");
@@ -98,18 +99,18 @@ pub fn dispatchWithCleanup(
         ctx: ?*anyopaque,
         fn run(data: ?*anyopaque) callconv(.c) c_int {
             const self: *@This() = @ptrCast(@alignCast(data.?));
-            defer std.heap.smp_allocator.destroy(self);
+            defer heap.gpa.destroy(self);
             self.func(self.ctx);
             return 0; // G_SOURCE_REMOVE
         }
     };
-    const task = std.heap.smp_allocator.create(Task) catch {
+    const task = heap.gpa.create(Task) catch {
         if (cleanup) |c| c(ctx);
         return;
     };
     task.* = .{ .func = func, .ctx = ctx };
     if (glib.idleAdd(&Task.run, task) == 0) {
-        std.heap.smp_allocator.destroy(task);
+        heap.gpa.destroy(task);
         if (cleanup) |c| c(ctx);
     }
 }
@@ -284,7 +285,7 @@ pub fn Shell(comptime api: App.Api, comptime config: App.Config) type {
             active_create_window_fn = &Creator.createWindow;
             defer active_create_window_fn = null;
 
-            const gpa = std.heap.smp_allocator;
+            const gpa = heap.gpa;
             var argv_ptrs: std.ArrayList(?[*:0]u8) = .empty;
             defer {
                 for (argv_ptrs.items) |p| if (p) |ptr| gpa.free(std.mem.span(ptr));
@@ -365,7 +366,7 @@ pub fn Shell(comptime api: App.Api, comptime config: App.Config) type {
 
         /// Call `handler` with the launch's arguments (without argv[0]).
         fn forwardArgs(handler: *const fn ([]const []const u8) void, argv: [*][*:0]u8, n: usize) void {
-            const gpa = std.heap.smp_allocator;
+            const gpa = heap.gpa;
             const args = gpa.alloc([]const u8, n -| 1) catch return;
             defer gpa.free(args);
             for (args, 1..) |*a, idx| a.* = std.mem.span(argv[idx]);

@@ -103,7 +103,7 @@ fn stopAndDeliver() void {
         oriel.android.setKeyboardStatus("Oriel: tap to dictate", "🎤");
     };
     emit("transcribing", "");
-    var arena: std.heap.ArenaAllocator = .init(std.heap.smp_allocator);
+    var arena: std.heap.ArenaAllocator = .init(oriel.gpa);
     defer arena.deinit();
     const r = dictation.stop(arena.allocator()) catch |err| {
         emit("error", @errorName(err));

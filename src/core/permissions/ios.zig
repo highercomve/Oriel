@@ -13,6 +13,7 @@
 //! `openSettings` opens the app's page in Settings (every kind is there).
 
 const std = @import("std");
+const heap = @import("../heap.zig");
 const common = @import("common.zig");
 const apple = @import("../../platform/apple/apple.zig");
 const bluetooth = @import("bluetooth_apple.zig").Bluetooth;
@@ -184,7 +185,7 @@ const SettingsQuery = struct {
     fn release(q: *SettingsQuery) void {
         if (q.refs.fetchSub(1, .acq_rel) == 1) {
             dispatch_release(q.sem);
-            std.heap.smp_allocator.destroy(q);
+            heap.gpa.destroy(q);
         }
     }
 };
@@ -199,9 +200,9 @@ fn onSettings(block: *apple.ContextBlock, settings: apple.id) callconv(.c) void 
 fn notificationStatus() Status {
     const center = notificationCenter();
     if (center.value == null) return .unknown;
-    const q = std.heap.smp_allocator.create(SettingsQuery) catch return .unknown;
+    const q = heap.gpa.create(SettingsQuery) catch return .unknown;
     q.* = .{ .sem = dispatch_semaphore_create(0) orelse {
-        std.heap.smp_allocator.destroy(q);
+        heap.gpa.destroy(q);
         return .unknown;
     } };
     var block = apple.contextBlock(onSettings, q);

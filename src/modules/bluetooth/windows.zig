@@ -24,6 +24,7 @@
 //! apartment on its own async operation) and caches the answer briefly.
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const builtin = @import("builtin");
 const common = @import("common.zig");
 const win32 = @import("../../platform/windows/win32.zig");
@@ -36,7 +37,7 @@ const HRESULT = winrt.HRESULT;
 const GUID = winrt.GUID;
 const Inspectable = winrt.Inspectable;
 const Slot = *const anyopaque;
-const gpa = std.heap.smp_allocator;
+const gpa = heap.gpa;
 const log = std.log.scoped(.bluetooth);
 
 pub const backend = "BluetoothLEAdvertisementPublisher";

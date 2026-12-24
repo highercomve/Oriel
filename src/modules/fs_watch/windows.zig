@@ -9,6 +9,7 @@
 //! been completely consumed.
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const win32 = @import("../../platform/windows/win32.zig");
 const oriel = @import("../../oriel.zig");
 pub const common = @import("common.zig");
@@ -47,10 +48,10 @@ const State = struct {
                 // CloseHandle return value ignored on teardown; event cannot be reused anyway
                 _ = win32.CloseHandle(ev);
             }
-            std.heap.smp_allocator.free(dir.raw_buf);
-            std.heap.smp_allocator.destroy(dir);
+            heap.gpa.free(dir.raw_buf);
+            heap.gpa.destroy(dir);
         }
-        self.dirs.deinit(std.heap.smp_allocator);
+        self.dirs.deinit(heap.gpa);
     }
 };
 
@@ -58,8 +59,8 @@ pub const Watcher = struct {
     state: *State,
 
     pub fn init() !Watcher {
-        const state = try std.heap.smp_allocator.create(State);
-        errdefer std.heap.smp_allocator.destroy(state);
+        const state = try heap.gpa.create(State);
+        errdefer heap.gpa.destroy(state);
 
         state.* = .{
             .dirs = .empty,
@@ -69,12 +70,12 @@ pub const Watcher = struct {
 
     pub fn deinit(self: Watcher) void {
         self.state.deinit();
-        std.heap.smp_allocator.destroy(self.state);
+        heap.gpa.destroy(self.state);
     }
 
     pub fn add(self: Watcher, path: [:0]const u8) !void {
-        const path_w = try std.unicode.utf8ToUtf16LeAllocZ(std.heap.smp_allocator, path);
-        defer std.heap.smp_allocator.free(path_w);
+        const path_w = try std.unicode.utf8ToUtf16LeAllocZ(heap.gpa, path);
+        defer heap.gpa.free(path_w);
 
         const hDir = win32.CreateFileW(
             path_w.ptr,
@@ -93,11 +94,11 @@ pub const Watcher = struct {
         // CloseHandle return value ignored on error cleanup; nothing can be recovered
         errdefer _ = win32.CloseHandle(hEvent);
 
-        const raw_buf = try std.heap.smp_allocator.alignedAlloc(u8, .fromByteUnits(4), 4096);
-        errdefer std.heap.smp_allocator.free(raw_buf);
+        const raw_buf = try heap.gpa.alignedAlloc(u8, .fromByteUnits(4), 4096);
+        errdefer heap.gpa.free(raw_buf);
 
-        const dir = try std.heap.smp_allocator.create(WatchedDir);
-        errdefer std.heap.smp_allocator.destroy(dir);
+        const dir = try heap.gpa.create(WatchedDir);
+        errdefer heap.gpa.destroy(dir);
 
         dir.* = .{
             .handle = hDir,
@@ -111,7 +112,7 @@ pub const Watcher = struct {
         dir.overlapped.hEvent = hEvent;
 
         // Place dir into state.dirs so it is at its final address on the heap
-        try self.state.dirs.append(std.heap.smp_allocator, dir);
+        try self.state.dirs.append(heap.gpa, dir);
         errdefer _ = self.state.dirs.pop();
 
         const filter = win32.FILE_NOTIFY_CHANGE_FILE_NAME |

@@ -9,6 +9,7 @@
 //! Resource requests are handled by ResourceHandler in window.zig, which forwards to Scheme.handleRequest.
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const win32 = @import("win32.zig");
 const webview2 = @import("webview2.zig");
 const security = @import("../../core/security.zig");
@@ -49,7 +50,7 @@ pub fn Scheme(comptime config: App.Config, comptime local: security.Local, compt
             defer win32.CoTaskMemFree(uri_w);
 
             const uri_len = std.mem.indexOfScalar(u16, std.mem.span(uri_w.?), 0) orelse std.mem.span(uri_w.?).len;
-            const gpa = std.heap.smp_allocator;
+            const gpa = heap.gpa;
 
             const uri = std.unicode.utf16LeToUtf8Alloc(gpa, uri_w.?[0..uri_len]) catch return false;
             defer gpa.free(uri);
@@ -146,7 +147,7 @@ pub fn Scheme(comptime config: App.Config, comptime local: security.Local, compt
             path: []const u8,
             view: usize,
         ) bool {
-            const gpa = std.heap.smp_allocator;
+            const gpa = heap.gpa;
             const page: ?[]u8 = if (path.len == 0 or std.mem.eql(u8, path, "index.html"))
                 isolation.servePage(gpa, config.app.isolation, local, view) catch null
             else

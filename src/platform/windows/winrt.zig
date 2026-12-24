@@ -22,6 +22,7 @@
 //! the runtime works there without RoInitialize.
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const win32 = @import("win32.zig");
 
 pub const GUID = win32.GUID;
@@ -284,7 +285,7 @@ pub fn Delegate(comptime iid: GUID, comptime A: type, comptime B: type, comptime
         const vtbl_impl: Vtbl = .{ .QueryInterface = queryInterface, .AddRef = addRefImpl, .Release = releaseImpl, .Invoke = invoke };
 
         pub fn create(ctx: *Ctx, func: *const Func) Error!*Self {
-            const d = std.heap.smp_allocator.create(Self) catch return error.OutOfMemory;
+            const d = heap.gpa.create(Self) catch return error.OutOfMemory;
             d.* = .{ .ctx = ctx, .func = @ptrCast(func) };
             return d;
         }
@@ -305,7 +306,7 @@ pub fn Delegate(comptime iid: GUID, comptime A: type, comptime B: type, comptime
 
         fn releaseImpl(self: *Self) callconv(.winapi) u32 {
             const left = self.refs.fetchSub(1, .acq_rel) - 1;
-            if (left == 0) std.heap.smp_allocator.destroy(self);
+            if (left == 0) heap.gpa.destroy(self);
             return left;
         }
 
@@ -377,17 +378,17 @@ pub fn AsyncOperation(comptime result_sig: []const u8) type {
             const event = win32.CreateEventW(null, win32.TRUE, win32.FALSE, null) orelse return null;
             // The handler may still run after a timeout: it's freed only
             // when the operation lets go of it, and the event stays open.
-            const w = std.heap.smp_allocator.create(Waiter) catch return null;
+            const w = heap.gpa.create(Waiter) catch return null;
             w.* = .{ .event = event };
             const H = Delegate(handler_iid, *Self, AsyncStatus, Waiter);
             const h = H.create(w, Waiter.completed) catch {
-                std.heap.smp_allocator.destroy(w);
+                heap.gpa.destroy(w);
                 _ = win32.CloseHandle(event);
                 return null;
             };
             defer release(h);
             if (op.vtbl.put_Completed(op, h) < 0) {
-                std.heap.smp_allocator.destroy(w);
+                heap.gpa.destroy(w);
                 _ = win32.CloseHandle(event);
                 return null;
             }
@@ -397,7 +398,7 @@ pub fn AsyncOperation(comptime result_sig: []const u8) type {
             }
             defer {
                 _ = win32.CloseHandle(event);
-                std.heap.smp_allocator.destroy(w);
+                heap.gpa.destroy(w);
             }
             if (w.status.load(.acquire) != @intFromEnum(AsyncStatus.completed)) return null;
             var r: ?*anyopaque = null;
@@ -423,7 +424,7 @@ pub fn Iterable(comptime elem_sig: []const u8) type {
         const Self = @This();
         pub const iid = piid(sig.pinterface(generic.iterable, &.{elem_sig}));
         pub const iterator_iid = piid(sig.pinterface(generic.iterator, &.{elem_sig}));
-        const gpa = std.heap.smp_allocator;
+        const gpa = heap.gpa;
 
         const Vtbl = extern struct {
             base: Inspectable.Vtbl,

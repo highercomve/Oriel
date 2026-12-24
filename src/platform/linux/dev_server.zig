@@ -4,6 +4,7 @@
 //! GIO's SubprocessLauncher, and handles automatic load retries in WebKit.
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const glib = @import("glib");
 const gio = @import("gio");
 const webkit = @import("webkit");
@@ -17,7 +18,7 @@ pub fn startDevServer(dev: anytype) ?*gio.Subprocess {
         return null;
     }
     const command = dev.command orelse return null;
-    const gpa = std.heap.smp_allocator;
+    const gpa = heap.gpa;
     const argv = gpa.alloc(?[*:0]const u8, command.len + 1) catch return null;
     defer gpa.free(argv);
 
@@ -82,11 +83,11 @@ pub fn DevRetryContext(comptime dev_url_fn: *const fn () [:0]const u8) type {
             if (dev_retries_left == 0) return 0; // show WebKit's error page
             dev_retries_left -= 1;
             // Weak: the window may close before the timer fires.
-            const weak = std.heap.smp_allocator.create(WeakRef) catch return 0;
+            const weak = heap.gpa.create(WeakRef) catch return 0;
             g_weak_ref_init(weak, view);
             if (glib.timeoutAdd(retry_interval_ms, &retryLoad, weak) == 0) {
                 g_weak_ref_clear(weak);
-                std.heap.smp_allocator.destroy(weak);
+                heap.gpa.destroy(weak);
                 return 0;
             }
             return 1;
@@ -96,7 +97,7 @@ pub fn DevRetryContext(comptime dev_url_fn: *const fn () [:0]const u8) type {
             const weak: *WeakRef = @ptrCast(@alignCast(data));
             const obj = g_weak_ref_get(weak);
             g_weak_ref_clear(weak);
-            std.heap.smp_allocator.destroy(weak);
+            heap.gpa.destroy(weak);
             const o = obj orelse return 0;
             defer g_object_unref(o);
             const view: *webkit.WebView = @ptrCast(@alignCast(o));

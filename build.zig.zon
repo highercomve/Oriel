@@ -4,6 +4,18 @@
     .fingerprint = 0x7fe3da8e54e532b,
     .minimum_zig_version = "0.16.0",
     .dependencies = .{
+        // Compile-time checked state machines (the updater's) and the gate
+        // behind `zig build laws` (LAWS.md).
+        .ziglaws = .{
+            .url = "git+https://github.com/highercomve/ziglaws?ref=v0.1.0#14f2c057add06611341f25431d5fb60bb7d0ad06",
+            .hash = "ziglaws-0.1.0-FJQm4CFeAQBL7-OUqhmWAnPi08yXl7XQcHx-1CGaSDyi",
+        },
+        // The allocator behind oriel.gpa (src/core/heap.zig, -Dchecked_heap).
+        .zigward = .{
+            .url = "git+https://github.com/highercomve/zigward?ref=v0.1.0#d8e0d433cfc9c6698643ec79e66a6a9585678ea7",
+            .hash = "zigward-0.1.0-IGAKLSqYAQCz0ovhYK1Zf9ixTrTy77t8eOI60vJ4dH5A",
+            .lazy = true,
+        },
         // zig-gobject v0.3.2 prebuilt bindings (GNOME 50: GTK 4, WebKit 6, JSC 6, Soup 3).
         // For bindings generated from this machine's GIR files instead, run
         // scripts/gen-bindings.sh and build with --fork=deps/gobject/bindings.

@@ -13,6 +13,7 @@
 //! shows.
 
 const std = @import("std");
+const heap = @import("../core/heap.zig");
 const engine_mod = @import("engine.zig");
 const tree_mod = @import("tree.zig");
 const drop_mod = @import("drop.zig");
@@ -1149,7 +1150,7 @@ fn parkDoomed(s: *Surface) void {
     for (s.doomed.items) |d| {
         _ = c.SetParent(d.hwnd, hwnd_message);
         // No room: left alive (leaked) rather than destroyed under the control.
-        orphans.append(std.heap.smp_allocator, d) catch {};
+        orphans.append(heap.gpa, d) catch {};
     }
     s.doomed.clearRetainingCapacity();
     if (orphan_timer == 0) orphan_timer = c.SetTimer(null, 0, 50, orphanTimer);
@@ -1161,7 +1162,7 @@ fn orphanTimer(_: c.HWND, _: c.UINT, _: c.UINT_PTR, _: c.DWORD) callconv(.winapi
     orphan_timer = 0;
     var list = orphans;
     orphans = .empty;
-    defer list.deinit(std.heap.smp_allocator);
+    defer list.deinit(heap.gpa);
     for (list.items) |d| freeDoomed(d);
 }
 
@@ -2507,8 +2508,8 @@ var edit_text: ?[]u8 = null;
 fn beforeInput(s: *Surface, id: i64, hwnd: c.HWND, kind: []const u8, data: ?[]const u8) bool {
     edit_hwnd = hwnd;
     edit_type = kind;
-    if (edit_text) |t| std.heap.smp_allocator.free(t);
-    edit_text = if (data) |d| std.heap.smp_allocator.dupe(u8, d) catch null else null;
+    if (edit_text) |t| heap.gpa.free(t);
+    edit_text = if (data) |d| heap.gpa.dupe(u8, d) catch null else null;
     const quoted = if (data) |d| std.json.Stringify.valueAlloc(s.gpa, d, .{}) catch return false else null;
     defer if (quoted) |q| s.gpa.free(q);
     const json = std.fmt.allocPrint(s.gpa, "[\"{s}\",{s}]", .{ kind, quoted orelse "null" }) catch return false;
@@ -3791,7 +3792,7 @@ fn familyOf(list: ?[]const u8, mono: bool) [:0]const u16 {
     const l = list orelse return if (mono) mono_face else sansFace();
     if (families.get(l)) |f| return f;
     const f = resolveFamily(l) orelse (if (mono) mono_face else sansFace());
-    const gpa = std.heap.smp_allocator;
+    const gpa = heap.gpa;
     if (families.count() >= families_max) {
         var keys = families.keyIterator();
         while (keys.next()) |k| gpa.free(k.*);
@@ -3826,7 +3827,7 @@ fn resolveFamily(list: []const u8) ?[:0]const u16 {
         };
         // A named family, when it's installed (one copy of its name).
         if (installed_names.get(lower)) |w| return w;
-        const gpa = std.heap.smp_allocator;
+        const gpa = heap.gpa;
         const w = std.unicode.utf8ToUtf16LeAllocZ(gpa, name) catch continue;
         if (!installed(w)) {
             gpa.free(w);

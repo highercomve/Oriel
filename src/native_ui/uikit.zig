@@ -11,6 +11,7 @@
 //! command answers that arrive after its window closed find nothing).
 
 const std = @import("std");
+const heap = @import("../core/heap.zig");
 const apple = @import("../platform/apple/apple.zig");
 const engine_mod = @import("engine.zig");
 const tree_mod = @import("tree.zig");
@@ -125,7 +126,7 @@ const Field = struct {
 };
 
 /// Live surfaces by token, and which surface and node a view or control
-/// belongs to. Process-wide: grown with smp_allocator, never a surface's.
+/// belongs to. Process-wide: grown with `heap.gpa`, never a surface's.
 var surfaces: std.AutoHashMapUnmanaged(u64, *Surface) = .empty;
 var by_view: std.AutoHashMapUnmanaged(usize, *Surface) = .empty;
 const Owner = struct { token: u64, node: i64 };
@@ -285,9 +286,9 @@ pub fn create(gpa: std.mem.Allocator, assets: []const engine_mod.Asset, platform
     const drops = apple.class("UIDropInteraction").msgSend(Object, "alloc", .{}).msgSend(Object, "initWithDelegate:", .{drop_delegate});
     view.msgSend(void, "addInteraction:", .{drops});
     drops.release();
-    try surfaces.put(std.heap.smp_allocator, s.token, s);
+    try surfaces.put(heap.gpa, s.token, s);
     errdefer _ = surfaces.remove(s.token);
-    try by_view.put(std.heap.smp_allocator, key(view.value), s);
+    try by_view.put(heap.gpa, key(view.value), s);
     errdefer _ = by_view.remove(key(view.value));
     s.dark = isDark(view);
     const with_scale = withScale(gpa, platform_json);
@@ -428,7 +429,7 @@ fn nowUs() u64 {
 /// and events still get through between them.
 fn requestFrame(ctx: *anyopaque) void {
     const s = surfaceOf(ctx);
-    const t = std.heap.smp_allocator.create(u64) catch return s.engine.frame();
+    const t = heap.gpa.create(u64) catch return s.engine.frame();
     t.* = s.token;
     const ms: u32 = @intCast(std.math.clamp(s.render_us * 2 / 1000, 16, 100));
     apple.afterMain(ms, t, onFrame);
@@ -437,7 +438,7 @@ fn requestFrame(ctx: *anyopaque) void {
 fn onFrame(p: ?*anyopaque) callconv(.c) void {
     const t: *u64 = @ptrCast(@alignCast(p.?));
     const token = t.*;
-    std.heap.smp_allocator.destroy(t);
+    heap.gpa.destroy(t);
     const s = surfaces.get(token) orelse return;
     const pool = apple.objc.AutoreleasePool.init();
     defer pool.deinit();
@@ -612,7 +613,7 @@ const TimerData = struct { token: u64, id: u32 };
 
 fn addTimer(ctx: *anyopaque, _: *Engine, timer_id: u32, ms: u32) void {
     const s = surfaceOf(ctx);
-    const d = std.heap.smp_allocator.create(TimerData) catch return;
+    const d = heap.gpa.create(TimerData) catch return;
     d.* = .{ .token = s.token, .id = timer_id };
     s.timer_dues.append(s.gpa, .{ .id = timer_id, .due = CFAbsoluteTimeGetCurrent() + @as(f64, @floatFromInt(ms)) / 1000 }) catch {};
     apple.afterMain(ms, d, onTimer);
@@ -622,7 +623,7 @@ fn onTimer(p: ?*anyopaque) callconv(.c) void {
     const d: *TimerData = @ptrCast(@alignCast(p.?));
     const token = d.token;
     const timer_id = d.id;
-    std.heap.smp_allocator.destroy(d);
+    heap.gpa.destroy(d);
     const s = surfaces.get(token) orelse return; // the window is gone
     for (s.timer_dues.items, 0..) |t, i| if (t.id == timer_id) {
         _ = s.timer_dues.swapRemove(i);
@@ -907,7 +908,7 @@ fn makeField(s: *Surface, n: *Node) ?Field {
     };
     // The control's and the date toolbar's owners are registered without
     // allocating, below; their views go with `f`.
-    by_control.ensureUnusedCapacity(std.heap.smp_allocator, 1 + date.len) catch {
+    by_control.ensureUnusedCapacity(heap.gpa, 1 + date.len) catch {
         f.release();
         return null;
     };
@@ -975,8 +976,8 @@ fn buttonTapped(_: id, _: SEL, sender: id) callconv(.c) void {
 /// page's scheme (dk). Set again only when something it shows changed.
 fn buttonLook(n: *const Node, f: *Field) void {
     const b = f.control;
-    const text = draw.buttonLabel(std.heap.smp_allocator, n) orelse return;
-    defer std.heap.smp_allocator.free(text);
+    const text = draw.buttonLabel(heap.gpa, n) orelse return;
+    defer heap.gpa.free(text);
     var h = std.hash.Wyhash.init(0);
     h.update(text);
     h.update(n.props.ff orelse "");
@@ -1518,7 +1519,7 @@ const later_key_up_ms = 10; // (a turn of the main queue was sometimes too soon)
 const LaterKeyUp = struct { token: u64, nid: i64, len: usize, json: [64]u8 };
 
 fn laterKeyUp(token: u64, nid: i64, json: []const u8) void {
-    const k = std.heap.smp_allocator.create(LaterKeyUp) catch return;
+    const k = heap.gpa.create(LaterKeyUp) catch return;
     k.* = .{ .token = token, .nid = nid, .len = json.len, .json = undefined };
     @memcpy(k.json[0..json.len], json);
     apple.afterMain(later_key_up_ms, k, onLaterKeyUp);
@@ -1526,7 +1527,7 @@ fn laterKeyUp(token: u64, nid: i64, json: []const u8) void {
 
 fn onLaterKeyUp(p: ?*anyopaque) callconv(.c) void {
     const k: *LaterKeyUp = @ptrCast(@alignCast(p.?));
-    defer std.heap.smp_allocator.destroy(k);
+    defer heap.gpa.destroy(k);
     // The key's edit, if it made one, came before its key up: a later
     // (soft keyboard, menu) edit isn't named after it.
     last_key.len = 0;
@@ -1685,7 +1686,7 @@ fn focusChangedNear(control: id) void {
 
 fn queueFocusCheck(s: *Surface) void {
     if (s.focus_check_queued) return;
-    const t = std.heap.smp_allocator.create(u64) catch return;
+    const t = heap.gpa.create(u64) catch return;
     t.* = s.token;
     s.focus_check_queued = true;
     apple.afterMain(0, t, onFocusCheck);
@@ -1694,7 +1695,7 @@ fn queueFocusCheck(s: *Surface) void {
 fn onFocusCheck(p: ?*anyopaque) callconv(.c) void {
     const t: *u64 = @ptrCast(@alignCast(p.?));
     const token = t.*;
-    std.heap.smp_allocator.destroy(t);
+    heap.gpa.destroy(t);
     const s = surfaces.get(token) orelse return;
     s.focus_check_queued = false;
     const nid = focusedField(s);
@@ -1830,7 +1831,7 @@ fn askEdit(control: id, repl: []const u8, textarea: bool) bool {
     pending_control = control;
     pending_data.clearRetainingCapacity();
     pending_has_data = kind.data;
-    if (kind.data) pending_data.appendSlice(std.heap.smp_allocator, repl) catch {
+    if (kind.data) pending_data.appendSlice(heap.gpa, repl) catch {
         pending_has_data = false;
     };
     return true;
@@ -2014,7 +2015,7 @@ fn flash(s: *Surface, n: *Node) void {
     n.flashed_at = now;
     s.flash_until = now + draw.indicator.hold_ms + draw.indicator.fade_ms;
     if (s.flash_queued) return;
-    const t = std.heap.smp_allocator.create(u64) catch return;
+    const t = heap.gpa.create(u64) catch return;
     t.* = s.token;
     s.flash_queued = true;
     apple.afterMain(16, t, onFlash);
@@ -2023,12 +2024,12 @@ fn flash(s: *Surface, n: *Node) void {
 fn onFlash(p: ?*anyopaque) callconv(.c) void {
     const t: *u64 = @ptrCast(@alignCast(p.?));
     const s = surfaces.get(t.*) orelse {
-        std.heap.smp_allocator.destroy(t);
+        heap.gpa.destroy(t);
         return; // the window is gone
     };
     s.view.msgSend(void, "setNeedsDisplay", .{});
     if (draw.nowMs() < s.flash_until + 16) return apple.afterMain(16, t, onFlash);
-    std.heap.smp_allocator.destroy(t);
+    heap.gpa.destroy(t);
     s.flash_queued = false;
 }
 
@@ -2036,7 +2037,7 @@ fn queueTrim(s: *Surface) void {
     const count = s.engine.tree.nodes.count();
     defer s.node_count = count;
     if (s.node_count <= count + 1000 or s.trim_queued) return;
-    const t = std.heap.smp_allocator.create(u64) catch return;
+    const t = heap.gpa.create(u64) catch return;
     t.* = s.token;
     s.trim_queued = true;
     apple.afterMain(2000, t, onTrim);
@@ -2045,7 +2046,7 @@ fn queueTrim(s: *Surface) void {
 fn onTrim(p: ?*anyopaque) callconv(.c) void {
     const t: *u64 = @ptrCast(@alignCast(p.?));
     const token = t.*;
-    std.heap.smp_allocator.destroy(t);
+    heap.gpa.destroy(t);
     const s = surfaces.get(token) orelse return; // the window is gone
     s.trim_queued = false;
     const freed = s.engine.tree.trimPools();
@@ -2214,7 +2215,7 @@ fn onPan(self: id, _: SEL, recognizer: id) callconv(.c) void {
 const FlingData = struct { token: u64, gen: u32 };
 
 fn flingStep(s: *Surface) void {
-    const d = std.heap.smp_allocator.create(FlingData) catch return;
+    const d = heap.gpa.create(FlingData) catch return;
     d.* = .{ .token = s.token, .gen = s.fling_gen };
     apple.afterMain(16, d, onFling);
 }
@@ -2223,7 +2224,7 @@ fn onFling(p: ?*anyopaque) callconv(.c) void {
     const d: *FlingData = @ptrCast(@alignCast(p.?));
     const token = d.token;
     const gen = d.gen;
-    std.heap.smp_allocator.destroy(d);
+    heap.gpa.destroy(d);
     const s = surfaces.get(token) orelse return;
     if (gen != s.fling_gen or s.fling_v == 0) return; // stopped, or a newer fling
     const pool = apple.objc.AutoreleasePool.init();
@@ -2277,7 +2278,7 @@ fn axElement(s: *Surface, nid: i64, text: bool) ?Object {
         e.release();
         return null;
     };
-    ax_refs.put(std.heap.smp_allocator, key(e.value), .{ .token = s.token, .id = nid, .text = text }) catch {};
+    ax_refs.put(heap.gpa, key(e.value), .{ .token = s.token, .id = nid, .text = text }) catch {};
     return e;
 }
 
@@ -2361,8 +2362,8 @@ fn axLabel(self: id, _: SEL) callconv(.c) id {
         const n = a.node orelse return null;
         const runs = n.props.runs orelse return null;
         var buf: std.ArrayListUnmanaged(u8) = .empty;
-        defer buf.deinit(std.heap.smp_allocator);
-        for (runs) |r| buf.appendSlice(std.heap.smp_allocator, r.t) catch break;
+        defer buf.deinit(heap.gpa);
+        for (runs) |r| buf.appendSlice(heap.gpa, r.t) catch break;
         return nsAuto(buf.items);
     }
     const e = a.entry orelse return null;
@@ -2732,7 +2733,7 @@ fn dropPerform(_: id, _: SEL, interaction: id, session_id: id) callconv(.c) void
     const n: usize = @min(items.msgSend(c_ulong, "count", .{}), drag_max_items);
     // Its loads finish on other threads: a thread-safe allocator, whatever
     // the surface's.
-    const gpa = std.heap.smp_allocator;
+    const gpa = heap.gpa;
     const job = gpa.create(DropJob) catch return sendDragLeave(s, s.drag_session);
     job.* = .{
         .gpa = gpa,

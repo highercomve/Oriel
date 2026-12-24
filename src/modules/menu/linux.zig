@@ -16,6 +16,7 @@
 //!     }, onMenuAction);
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const glib = @import("glib");
 const gobject = @import("gobject");
 const gio = @import("gio");
@@ -203,7 +204,7 @@ fn buildMenu(gpa: std.mem.Allocator, app: *gtk.Application, items: []const MenuI
 /// Set the application menubar and show it on every window (main thread).
 pub fn set(items: []const MenuItem, on_action: ActionCallback) !void {
     const app = internal.gtk_app orelse return error.AppNotRunning;
-    const root_menu = try buildMenu(std.heap.smp_allocator, app, items, on_action);
+    const root_menu = try buildMenu(heap.gpa, app, items, on_action);
     defer root_menu.unref(); // the application keeps its own reference
     gtk.Application.setMenubar(app, root_menu.as(gio.MenuModel));
     internal.ensureWindowsMutex();

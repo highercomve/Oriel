@@ -11,6 +11,7 @@
 //! EXIF, and its size is reported upright.
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const zigimg = @import("zigimg");
 const oriel = @import("../../oriel.zig");
 const dialog = @import("../dialog.zig");
@@ -47,7 +48,7 @@ pub fn capturePhoto(io: std.Io, arena: std.mem.Allocator, options: common.Option
 pub fn encode(arena: std.mem.Allocator, bytes: []const u8, path: []const u8, options: common.Options) common.Error!common.Photo {
     // zigimg's working memory (pixels, intermediate buffers) is freed here;
     // only the result stays in the arena.
-    const gpa = std.heap.smp_allocator;
+    const gpa = heap.gpa;
     var image = zigimg.Image.fromMemory(gpa, bytes) catch return passThrough(arena, bytes, path);
     defer image.deinit(gpa);
     if (image.width == 0 or image.height == 0 or image.width > 1 << 16 or image.height > 1 << 16) return passThrough(arena, bytes, path);

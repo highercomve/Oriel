@@ -8,6 +8,7 @@
 //! UI thread only (the font cache isn't locked).
 
 const std = @import("std");
+const heap = @import("../core/heap.zig");
 const objc = @import("../platform/apple/objc.zig");
 const tree_mod = @import("tree.zig");
 const svg_path = @import("svg_path.zig");
@@ -251,7 +252,7 @@ pub fn font(comptime font_class: [:0]const u8, size: f32, weight: f32, italic: b
         CFRelease(ct);
         ct = it;
     };
-    font_cache.append(std.heap.smp_allocator, .{ .key = key, .font = ct }) catch {
+    font_cache.append(heap.gpa, .{ .key = key, .font = ct }) catch {
         CFRelease(ct);
         return null;
     };
@@ -455,8 +456,8 @@ pub fn buttonLabel(gpa: std.mem.Allocator, n: *const Node) ?[]u8 {
 pub fn buttonLabelSize(comptime font_class: [:0]const u8, n: *const Node) [2]f32 {
     const fz = n.props.fz orelse 16; // (as buttonLook's title)
     const line = fieldLine(font_class, n);
-    const text = buttonLabel(std.heap.smp_allocator, n) orelse return .{ 0, line };
-    defer std.heap.smp_allocator.free(text);
+    const text = buttonLabel(heap.gpa, n) orelse return .{ 0, line };
+    defer heap.gpa.free(text);
     const fnt = font(font_class, fz, n.props.fwt orelse 400, n.props.it, n.props.mono, n.props.ff) orelse return .{ 0, line };
     const s = CFAttributedStringCreateMutable(null, 0) orelse return .{ 0, line };
     defer CFRelease(s);
@@ -535,7 +536,7 @@ fn linePlaces(comptime font_class: [:0]const u8, n: *const Node, frame: CTFrameR
     const sp = parts(lineMetrics(strut), lh);
     const lines = CTFrameGetLines(frame);
     const count: usize = @intCast(@max(0, CFArrayGetCount(lines)));
-    const out = std.heap.smp_allocator.alloc(LinePlace, count) catch return null;
+    const out = heap.gpa.alloc(LinePlace, count) catch return null;
     var top: f32 = 0;
     var k: usize = 0;
     while (k < count) : (k += 1) {
@@ -861,7 +862,7 @@ const TextCache = struct {
 
 fn textCache(comptime font_class: [:0]const u8, n: *Node) ?*TextCache {
     if (n.native) |p| return @ptrCast(@alignCast(p));
-    const c = std.heap.smp_allocator.create(TextCache) catch return null;
+    const c = heap.gpa.create(TextCache) catch return null;
     c.* = .{ .fs = null };
     if (attributed(font_class, n)) |s| {
         defer CFRelease(s);
@@ -879,8 +880,8 @@ pub fn dropText(n: *Node) void {
     const c: *TextCache = @ptrCast(@alignCast(p));
     if (c.frame) |f| CFRelease(f);
     if (c.fs) |fs| CFRelease(fs);
-    if (c.places) |pl| std.heap.smp_allocator.free(pl);
-    std.heap.smp_allocator.destroy(c);
+    if (c.places) |pl| heap.gpa.free(pl);
+    heap.gpa.destroy(c);
 }
 
 /// Forget everything a node keeps here (it goes away): its text or picture.
@@ -964,7 +965,7 @@ fn suggestText(comptime font_class: [:0]const u8, n: *Node, w: CGFloat) ?[2]f32 
         const frame = CTFramesetterCreateFrame(fs, .{ .location = 0, .length = 0 }, path, null) orelse break :mixed;
         defer CFRelease(frame);
         const places = linePlaces(font_class, n, frame) orelse break :mixed;
-        defer std.heap.smp_allocator.free(places);
+        defer heap.gpa.free(places);
         if (places.len == 0) break :mixed;
         n.baseline = places[0].base;
         const last = places[places.len - 1];
@@ -1121,7 +1122,7 @@ fn laidText(comptime font_class: [:0]const u8, n: *Node) ?Laid {
     // Several fonts: each line placed by its own (kept with the frame).
     const mixed = mixedFonts(n);
     if (mixed and (cache.places == null or cache.places_w != w)) {
-        if (cache.places) |old| std.heap.smp_allocator.free(old);
+        if (cache.places) |old| heap.gpa.free(old);
         cache.places = linePlaces(font_class, n, frame);
         cache.places_w = w;
     }
@@ -2115,7 +2116,7 @@ fn dropImage(n: *Node) void {
     n.native = null;
     const c: *ImageCache = @ptrCast(@alignCast(p));
     if (c.image) |img| CGImageRelease(img);
-    std.heap.smp_allocator.destroy(c);
+    heap.gpa.destroy(c);
 }
 
 /// New props: the next look at the picture compares `src` by its contents
@@ -2147,7 +2148,7 @@ fn imageOf(engine: *Engine, n: *Node) ?*ImageCache {
         }
         dropImage(n);
     }
-    const c = std.heap.smp_allocator.create(ImageCache) catch return null;
+    const c = heap.gpa.create(ImageCache) catch return null;
     c.* = .{ .src_hash = hash orelse std.hash.Wyhash.hash(src.len, src), .src_ptr = @intFromPtr(src.ptr), .src_len = src.len, .image = null, .w = 0, .h = 0 };
     decodeImage(engine, src, c) catch |err| std.log.scoped(.native_ui).warn("native ui: image {s}: {s}", .{ src[0..@min(src.len, 48)], @errorName(err) });
     n.native = c;
@@ -2155,7 +2156,7 @@ fn imageOf(engine: *Engine, n: *Node) ?*ImageCache {
 }
 
 fn decodeImage(engine: *Engine, src: []const u8, out: *ImageCache) !void {
-    const gpa = std.heap.smp_allocator;
+    const gpa = heap.gpa;
     var owned: ?[]u8 = null;
     defer if (owned) |o| gpa.free(o);
     const bytes: []const u8 = if (std.mem.startsWith(u8, src, "data:")) blk: {
@@ -2335,7 +2336,7 @@ fn dropCanvas(n: *Node) void {
     n.native = null;
     const b: *CanvasBitmap = @ptrCast(@alignCast(p));
     CGContextRelease(b.ctx);
-    std.heap.smp_allocator.destroy(b);
+    heap.gpa.destroy(b);
 }
 
 fn canvasBitmap(n: *Node, w: usize, h: usize) ?*CanvasBitmap {
@@ -2347,7 +2348,7 @@ fn canvasBitmap(n: *Node, w: usize, h: usize) ?*CanvasBitmap {
     const space = srgb() orelse return null;
     // Premultiplied RGBA, its memory owned by the context.
     const ctx = CGBitmapContextCreate(null, w, h, 8, 0, space, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big) orelse return null;
-    const b = std.heap.smp_allocator.create(CanvasBitmap) catch {
+    const b = heap.gpa.create(CanvasBitmap) catch {
         CGContextRelease(ctx);
         return null;
     };
@@ -2489,7 +2490,7 @@ fn paintCanvas(comptime font_class: [:0]const u8, cg: CGContextRef, scale: f64, 
     const cw = n.props.cw orelse f.w;
     const ch = n.props.ch orelse f.h;
     if (cw > 0 and ch > 0) CGContextScaleCTM(ctx, f.w / cw, f.h / ch);
-    var r: Replay = .{ .gpa = std.heap.smp_allocator, .ctx = ctx, .path = CGPathCreateMutable() orelse {
+    var r: Replay = .{ .gpa = heap.gpa, .ctx = ctx, .path = CGPathCreateMutable() orelse {
         CGContextRestoreGState(ctx);
         return;
     } };

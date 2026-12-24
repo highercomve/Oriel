@@ -12,6 +12,7 @@
 //! are detached before a window is released.
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const apple = @import("../apple/apple.zig");
 const objc = apple.objc;
 const Object = apple.Object;
@@ -269,10 +270,10 @@ fn perform(handle: WindowHandle, op: Op) void {
 
         fn discard(self: *@This()) void {
             freeOp(self.op);
-            std.heap.smp_allocator.destroy(self);
+            heap.gpa.destroy(self);
         }
     };
-    const task = std.heap.smp_allocator.create(Task) catch {
+    const task = heap.gpa.create(Task) catch {
         freeOp(op);
         log.err("window operation dropped: out of memory", .{});
         return;
@@ -283,7 +284,7 @@ fn perform(handle: WindowHandle, op: Op) void {
 
 fn freeOp(op: Op) void {
     switch (op) {
-        .title => |t| std.heap.smp_allocator.free(t),
+        .title => |t| heap.gpa.free(t),
         else => {},
     }
 }
@@ -334,15 +335,15 @@ pub fn postCloseWindow(handle: WindowHandle) void {
     const Task = struct {
         fn run(ctx: ?*anyopaque) void {
             const h: *WindowHandle = @ptrCast(@alignCast(ctx.?));
-            defer std.heap.smp_allocator.destroy(h);
+            defer heap.gpa.destroy(h);
             if (internal.getWindowByHandle(h.*)) |w| closeNow(w);
         }
 
         fn cleanup(ctx: ?*anyopaque) void {
-            std.heap.smp_allocator.destroy(@as(*WindowHandle, @ptrCast(@alignCast(ctx.?))));
+            heap.gpa.destroy(@as(*WindowHandle, @ptrCast(@alignCast(ctx.?))));
         }
     };
-    const copy = std.heap.smp_allocator.create(WindowHandle) catch {
+    const copy = heap.gpa.create(WindowHandle) catch {
         log.err("postCloseWindow: out of memory", .{});
         return;
     };
@@ -351,7 +352,7 @@ pub fn postCloseWindow(handle: WindowHandle) void {
 }
 
 pub fn setWindowTitle(handle: WindowHandle, title: [:0]const u8) void {
-    const copy = std.heap.smp_allocator.dupeZ(u8, title) catch return;
+    const copy = heap.gpa.dupeZ(u8, title) catch return;
     perform(handle, .{ .title = copy });
 }
 
@@ -401,7 +402,7 @@ pub fn getWindowSize(handle: WindowHandle) WindowSize {
 /// used on the main thread (a copy of `uri` is queued from other threads).
 pub fn openExternal(uri: [*:0]const u8) void {
     if (apple.isMainThread()) return openExternalNow(uri);
-    const copy = std.heap.smp_allocator.dupeZ(u8, std.mem.span(uri)) catch {
+    const copy = heap.gpa.dupeZ(u8, std.mem.span(uri)) catch {
         log.err("could not open {s}: out of memory", .{uri});
         return;
     };
@@ -417,7 +418,7 @@ fn openQueued(ctx: ?*anyopaque) void {
 /// Frees the copy made by `openExternal` (also when the task is dropped at shutdown).
 fn freeQueued(ctx: ?*anyopaque) void {
     const uri: [*:0]u8 = @ptrCast(ctx.?);
-    std.heap.smp_allocator.free(std.mem.span(uri));
+    heap.gpa.free(std.mem.span(uri));
 }
 
 fn openExternalNow(uri: [*:0]const u8) void {
@@ -651,7 +652,7 @@ pub fn WindowCreator(
             if (!apple.isMainThread()) return error.NotMainThread;
             const pool = objc.AutoreleasePool.init();
             defer pool.deinit();
-            const gpa = std.heap.smp_allocator;
+            const gpa = heap.gpa;
 
             var style: c_ulong = 0; // borderless without decorations
             if (options.decorations) {
@@ -752,7 +753,7 @@ pub fn WindowCreator(
         /// (QuickJS, Yoga, CoreGraphics/CoreText and AppKit fields), no WebKit.
         fn createNativeWindow(win: Object, options: App.WindowOptions, win_inst: *App.Window) anyerror!WindowHandle {
             const surface = try native.create(
-                std.heap.smp_allocator,
+                heap.gpa,
                 config.app.assets,
                 @import("../../core/features.zig").platform_json,
                 options.label,

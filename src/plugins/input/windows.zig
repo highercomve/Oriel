@@ -1,6 +1,7 @@
 //! Windows implementation of synthetic input injection using SendInput.
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const win32 = @import("../../platform/windows/win32.zig");
 const oriel = @import("../../oriel.zig");
 const common = @import("common.zig");
@@ -23,7 +24,7 @@ comptime {
 
 /// Inject a key combo into the active application.
 pub fn keyCombo(combo: []const u8) !void {
-    var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
+    var arena = std.heap.ArenaAllocator.init(heap.gpa);
     defer arena.deinit();
     const gpa = arena.allocator();
 
@@ -40,7 +41,7 @@ pub fn keyCombo(combo: []const u8) !void {
 pub fn typeText(text: []const u8) !void {
     if (text.len == 0) return;
 
-    var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
+    var arena = std.heap.ArenaAllocator.init(heap.gpa);
     defer arena.deinit();
     const gpa = arena.allocator();
 

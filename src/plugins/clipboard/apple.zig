@@ -10,6 +10,7 @@
 //! user).
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const apple = @import("../../platform/apple/apple.zig");
 const is_ios = @import("../../core/target.zig").is_ios;
 const ShellMod = if (is_ios) @import("../../platform/ios/Shell.zig") else @import("../../platform/macos/Shell.zig");
@@ -143,7 +144,7 @@ const UIKit = struct {
 
 const Call = struct {
     op: enum { read_text, read_image, write_text, write_image },
-    gpa: std.mem.Allocator = std.heap.smp_allocator,
+    gpa: std.mem.Allocator = heap.gpa,
     input: []const u8 = "",
     out: ?[]u8 = null,
     err: ?anyerror = null,
@@ -203,23 +204,23 @@ pub fn readTextAsync(callback: TextCallback, user_data: ?*anyopaque) void {
 
         fn run(ctx: ?*anyopaque) void {
             const self: *@This() = @ptrCast(@alignCast(ctx.?));
-            defer std.heap.smp_allocator.destroy(self);
+            defer heap.gpa.destroy(self);
             var call: Call = .{ .op = .read_text };
             call.run();
             if (call.err) |e| return self.callback(e, self.user_data);
             const text = call.out orelse "";
-            defer if (call.out) |o| std.heap.smp_allocator.free(o);
+            defer if (call.out) |o| heap.gpa.free(o);
             self.callback(text, self.user_data);
         }
 
         fn cleanup(ctx: ?*anyopaque) void {
             const self: *@This() = @ptrCast(@alignCast(ctx.?));
-            defer std.heap.smp_allocator.destroy(self);
+            defer heap.gpa.destroy(self);
             self.callback(error.AppNotRunning, self.user_data);
         }
     };
     if (!ShellMod.isRunning()) return callback(error.AppNotRunning, user_data);
-    const req = std.heap.smp_allocator.create(Req) catch |err| return callback(err, user_data);
+    const req = heap.gpa.create(Req) catch |err| return callback(err, user_data);
     req.* = .{ .callback = callback, .user_data = user_data };
     ShellMod.dispatchWithCleanup(&Req.run, req, &Req.cleanup);
 }
@@ -231,22 +232,22 @@ pub fn readImageAsync(callback: ImageCallback, user_data: ?*anyopaque) void {
 
         fn run(ctx: ?*anyopaque) void {
             const self: *@This() = @ptrCast(@alignCast(ctx.?));
-            defer std.heap.smp_allocator.destroy(self);
+            defer heap.gpa.destroy(self);
             var call: Call = .{ .op = .read_image };
             call.run();
             if (call.err) |e| return self.callback(e, self.user_data);
-            defer if (call.out) |o| std.heap.smp_allocator.free(o);
+            defer if (call.out) |o| heap.gpa.free(o);
             self.callback(call.out, self.user_data);
         }
 
         fn cleanup(ctx: ?*anyopaque) void {
             const self: *@This() = @ptrCast(@alignCast(ctx.?));
-            defer std.heap.smp_allocator.destroy(self);
+            defer heap.gpa.destroy(self);
             self.callback(error.AppNotRunning, self.user_data);
         }
     };
     if (!ShellMod.isRunning()) return callback(error.AppNotRunning, user_data);
-    const req = std.heap.smp_allocator.create(Req) catch |err| return callback(err, user_data);
+    const req = heap.gpa.create(Req) catch |err| return callback(err, user_data);
     req.* = .{ .callback = callback, .user_data = user_data };
     ShellMod.dispatchWithCleanup(&Req.run, req, &Req.cleanup);
 }

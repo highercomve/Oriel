@@ -2,6 +2,7 @@
 //! Transports retain/release their reply endpoint, post UI tasks (including
 //! cleanup on rejection), check reply liveness, and settle JSON/error replies.
 const std = @import("std");
+const heap = @import("heap.zig");
 const App = @import("App.zig");
 const ipc = @import("ipc.zig");
 const security = @import("security.zig");
@@ -148,7 +149,7 @@ pub fn NativeEngines(comptime Engine: type, comptime enabled: bool, comptime eva
         const Self = @This();
         const Entry = struct { engine: *Engine, serial: u64 };
         items: std.ArrayList(Entry) = .empty,
-        allocator: std.mem.Allocator = std.heap.smp_allocator,
+        allocator: std.mem.Allocator = heap.gpa,
         pub fn deinit(self: *Self) void {
             self.items.deinit(self.allocator);
         }
@@ -463,7 +464,7 @@ test "native broadcasts visit more than 16 windows and recheck serials between e
     Probe.visited = 0;
     Probe.replaced = &engines[2];
     var snapshot: Snapshot = .{};
-    try std.testing.expect(snapshot.reserve(std.heap.smp_allocator, 20));
+    try std.testing.expect(snapshot.reserve(heap.gpa, 20));
     for (internal.windows_list.items) |w| snapshot.add(w);
     snapshot.eval("test");
     try std.testing.expectEqual(@as(usize, 18), Probe.visited);

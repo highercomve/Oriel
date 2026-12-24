@@ -4,6 +4,25 @@ Notable changes in Oriel releases.
 
 ## [Unreleased]
 
+### Added
+
+- `oriel.gpa`: the allocator Oriel uses itself, for apps to use too. On desktop
+  and iOS it is [zigward](https://github.com/highercomve/zigward), which finds
+  double frees, frees with a wrong pointer or length, writes past the end and
+  most writes after free, and panics instead of carrying on with damaged
+  memory. `.checked_heap = false` on the dependency goes back to
+  `smp_allocator`; `true` turns it on for 64-bit Android too, where the
+  system's heap is the default.
+- `zig build laws`: checks [LAWS.md](LAWS.md) with
+  [ziglaws](https://github.com/highercomve/ziglaws), by breaking the code each
+  law protects and making sure a test fails.
+
+### Changed
+
+- The updater can't replace the app with, or unpack, a file whose hash wasn't
+  checked: the order is now a type, so such code doesn't compile.
+- Oriel's own allocations all go through that heap, on every platform.
+
 ## [0.21.0] — 2026-12-07
 
 ### Added

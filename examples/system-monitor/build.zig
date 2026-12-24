@@ -11,6 +11,7 @@ pub fn build(b: *std.Build) void {
     const dep = b.dependency("oriel", .{
         .target = target,
         .optimize = optimize,
+        .checked_heap = b.option(bool, "checked_heap", "zigward, which finds memory misuse, as oriel.gpa (Oriel's default: on, except on Android)"),
         .native_ui = renderer != .webview,
         .zig_ui = renderer == .oriel,
         .native_ui_prof = b.option(bool, "native_ui_prof", "Log the native renderer's stage timings") orelse false,

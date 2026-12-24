@@ -14,6 +14,7 @@
 //! = true }` in build.zig).
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const apple = @import("../../platform/apple/apple.zig");
 const oriel = @import("../../oriel.zig");
 const common = @import("common.zig");
@@ -139,7 +140,7 @@ pub const Stream = struct {
         const uid: ?[]const u8 = if (source) |s| (if (std.mem.eql(u8, s, "default")) null else s) else null;
         try activateSession(uid);
 
-        const gpa = std.heap.smp_allocator;
+        const gpa = heap.gpa;
         const state = try gpa.create(State);
         errdefer gpa.destroy(state);
         state.* = .{ .ring = try gpa.alloc(f32, rate * 2) }; // 2 s of slack
@@ -187,7 +188,7 @@ pub const Stream = struct {
         // Synchronous: no callback runs after these return.
         _ = AudioQueueStop(self.queue, 1);
         _ = AudioQueueDispose(self.queue, 1);
-        const gpa = std.heap.smp_allocator;
+        const gpa = heap.gpa;
         gpa.free(self.state.ring);
         _ = c.pthread_cond_destroy(&self.state.cond);
         _ = c.pthread_mutex_destroy(&self.state.mutex);

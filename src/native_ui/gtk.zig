@@ -6,6 +6,7 @@
 //! and keys are hit-tested on the node tree and sent to the page.
 
 const std = @import("std");
+const heap = @import("../core/heap.zig");
 const gtk = @import("gtk");
 const engine_mod = @import("engine.zig");
 const prof = @import("prof.zig");
@@ -765,7 +766,7 @@ fn invoke(ctx: *anyopaque, engine: *Engine, call_id: u32, cmd: []const u8, args_
 const TimerData = struct { token: u64, id: u32 };
 
 fn addTimer(ctx: *anyopaque, _: *Engine, id: u32, ms: u32) void {
-    const d = std.heap.smp_allocator.create(TimerData) catch return;
+    const d = heap.gpa.create(TimerData) catch return;
     d.* = .{ .token = surfaceOf(ctx).token, .id = id };
     _ = g_timeout_add(ms, onTimer, d);
 }
@@ -774,7 +775,7 @@ fn onTimer(p: ?*anyopaque) callconv(.c) c_int {
     const d: *TimerData = @ptrCast(@alignCast(p.?));
     const token = d.token;
     const id = d.id;
-    std.heap.smp_allocator.destroy(d);
+    heap.gpa.destroy(d);
     const s = surfaces.get(token) orelse return 0; // the window is gone
     s.engine.timerFired(id);
     return 0;

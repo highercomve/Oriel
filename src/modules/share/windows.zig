@@ -28,6 +28,7 @@
 //! once the files are open.
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const oriel = @import("../../oriel.zig");
 const common = @import("common.zig");
 const win32 = @import("../../platform/windows/win32.zig");
@@ -36,7 +37,7 @@ const winrt = @import("../../platform/windows/winrt.zig");
 const file_handles = @import("../../core/file_handles.zig");
 
 const log = std.log.scoped(.share);
-const gpa = std.heap.smp_allocator;
+const gpa = heap.gpa;
 const HRESULT = winrt.HRESULT;
 const HSTRING = winrt.HSTRING;
 const GUID = winrt.GUID;

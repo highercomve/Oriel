@@ -60,7 +60,7 @@ pub fn main(init: std.process.Init) !u8 {
 
 fn setup() !void {
     if (!oriel.global_shortcut.available) return;
-    oriel.global_shortcut.register(std.heap.smp_allocator, .{
+    oriel.global_shortcut.register(oriel.gpa, .{
         .id = "toggle",
         .description = "Show or hide the window",
         .trigger = "ctrl+alt+space",
@@ -151,7 +151,7 @@ fn onHotkey(_: []const u8) void {
 }
 
 fn rewrite() !void {
-    const gpa = std.heap.smp_allocator;
+    const gpa = oriel.gpa;
     try oriel.input.copy(); // Ctrl+C / ⌘C into the focused app
     const text = try oriel.clipboard.readText(gpa);
     defer gpa.free(text);
@@ -176,7 +176,7 @@ fn rebind(new_trigger: []const u8) !void {
     if (new_trigger.len > trigger_buf.len) return error.TriggerTooLong;
     @memcpy(trigger_buf[0..new_trigger.len], new_trigger);
     trigger = trigger_buf[0..new_trigger.len];
-    try oriel.global_shortcut.register(std.heap.smp_allocator, .{
+    try oriel.global_shortcut.register(oriel.gpa, .{
         .id = "rewrite",
         .description = "Rewrite the selected text",
         .trigger = trigger,

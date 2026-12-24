@@ -38,7 +38,7 @@ pub const Commands = struct {
         sampler_lock.lockUncancelable(actual_io);
         defer sampler_lock.unlock(actual_io);
         if (!sampler_initialized) {
-            sampler = sampler_mod.Sampler.init(std.heap.smp_allocator, actual_io);
+            sampler = sampler_mod.Sampler.init(oriel.gpa, actual_io);
             sampler_initialized = true;
         }
         sampler.filter = std.mem.trim(u8, args.filter[0..@min(args.filter.len, tm.max_filter)], " \t");
@@ -105,7 +105,7 @@ pub const Events = updates.Events;
 
 pub fn main(init: std.process.Init) !u8 {
     io = init.io;
-    sampler = sampler_mod.Sampler.init(std.heap.smp_allocator, io);
+    sampler = sampler_mod.Sampler.init(oriel.gpa, io);
     sampler_initialized = true;
     // oriel.main joins the command pool before returning.
     defer sampler.deinit(io);

@@ -9,6 +9,7 @@
 //! passes null completion handlers (no callbacks registered).
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const win32 = @import("win32.zig");
 const webview2 = @import("webview2.zig");
 const window_mod = @import("window.zig");
@@ -52,7 +53,7 @@ pub fn navigationStarted(view: *webview2.ICoreWebView2) void {
     nav_counter += 1;
     // Only a view's first navigation allocates; until it has an entry it
     // shows no page that a reply could be for (serial 0).
-    const entry = nav_serials.getOrPut(std.heap.smp_allocator, @intFromPtr(view)) catch {
+    const entry = nav_serials.getOrPut(heap.gpa, @intFromPtr(view)) catch {
         log.err("navigation serial: out of memory", .{});
         return;
     };
@@ -75,7 +76,7 @@ fn viewGetsEvents(view: *webview2.ICoreWebView2, label: []const u8) bool {
     var src_w: ?win32.LPWSTR = null;
     if (view.lpVtbl.get_Source(view, @ptrCast(&src_w)) < 0 or src_w == null) return false;
     defer win32.CoTaskMemFree(src_w);
-    const gpa = std.heap.smp_allocator;
+    const gpa = heap.gpa;
     const src = std.unicode.utf16LeToUtf8Alloc(gpa, std.mem.span(src_w.?)) catch return false;
     defer gpa.free(src);
     return internal.pageGetsEvents(src, label);
@@ -93,7 +94,7 @@ pub const bridge_js = bridge.script(bridge.channelTransport(.{
 }));
 
 pub fn evalJs(target: ?window_mod.WindowHandle, script: [:0]const u8) void {
-    const gpa = std.heap.smp_allocator;
+    const gpa = heap.gpa;
     const script_copy = gpa.dupeZ(u8, script) catch return;
 
     const Task = struct {
@@ -101,8 +102,8 @@ pub fn evalJs(target: ?window_mod.WindowHandle, script: [:0]const u8) void {
         script: [:0]u8,
 
         fn discard(self: *@This()) void {
-            std.heap.smp_allocator.free(self.script);
-            std.heap.smp_allocator.destroy(self);
+            heap.gpa.free(self.script);
+            heap.gpa.destroy(self);
         }
 
         fn cleanup(ctx: ?*anyopaque) void {
@@ -113,14 +114,14 @@ pub fn evalJs(target: ?window_mod.WindowHandle, script: [:0]const u8) void {
             const self: *@This() = @ptrCast(@alignCast(ctx));
             defer discard(self);
 
-            const script_w = std.unicode.utf8ToUtf16LeAllocZ(std.heap.smp_allocator, self.script) catch return;
-            defer std.heap.smp_allocator.free(script_w);
+            const script_w = std.unicode.utf8ToUtf16LeAllocZ(heap.gpa, self.script) catch return;
+            defer heap.gpa.free(script_w);
 
             var engines: NativeEngines = .{};
             if (self.target) |v| {
                 // Handles match by HWND only: use the live window's webview,
                 // not the (possibly stale) copy queued with the task.
-                _ = engines.reserve(std.heap.smp_allocator, 1);
+                _ = engines.reserve(heap.gpa, 1);
                 internal.ensureWindowsMutex();
                 internal.windows_mutex.lock();
                 var webview: ?*webview2.ICoreWebView2 = null;
@@ -139,7 +140,7 @@ pub fn evalJs(target: ?window_mod.WindowHandle, script: [:0]const u8) void {
             } else {
                 internal.ensureWindowsMutex();
                 internal.windows_mutex.lock();
-                _ = engines.reserve(std.heap.smp_allocator, internal.windows_list.items.len);
+                _ = engines.reserve(heap.gpa, internal.windows_list.items.len);
                 for (internal.windows_list.items) |win| {
                     if (win.handle.webview) |view| if (viewGetsEvents(view, win.label)) {
                         _ = view.executeScript(script_w.ptr, null);
@@ -167,7 +168,7 @@ pub fn evalJs(target: ?window_mod.WindowHandle, script: [:0]const u8) void {
 /// dispatch queue, which the command's reply also goes through, later.
 /// `target` or `label` picks one window; neither = every window.
 pub fn emitEvent(target: ?window_mod.WindowHandle, label: ?[]const u8, name_json: []const u8, payload_json: []const u8) void {
-    const gpa = std.heap.smp_allocator;
+    const gpa = heap.gpa;
     const msg = std.fmt.allocPrint(gpa, "{{\"__oriel_event\":{s},\"payload\":{s}}}", .{ name_json, payload_json }) catch return;
     defer gpa.free(msg);
     const msg_w = std.unicode.utf8ToUtf16LeAllocZ(gpa, msg) catch return;
@@ -188,7 +189,7 @@ pub fn emitEvent(target: ?window_mod.WindowHandle, label: ?[]const u8, name_json
         script: ?[:0]u8,
 
         fn discard(self: *@This()) void {
-            const a = std.heap.smp_allocator;
+            const a = heap.gpa;
             if (self.label) |l| a.free(l);
             if (self.script) |s| a.free(s);
             a.free(self.msg_w);
@@ -205,7 +206,7 @@ pub fn emitEvent(target: ?window_mod.WindowHandle, label: ?[]const u8, name_json
             var engines: NativeEngines = .{};
             internal.ensureWindowsMutex();
             internal.windows_mutex.lock();
-            _ = engines.reserve(std.heap.smp_allocator, if (self.target != null or self.label != null) 1 else internal.windows_list.items.len);
+            _ = engines.reserve(heap.gpa, if (self.target != null or self.label != null) 1 else internal.windows_list.items.len);
             for (internal.windows_list.items) |win| {
                 // Handles match by HWND: the live window's webview, not a stale copy.
                 if (self.target) |t| if (!win.handle.eql(t)) continue;
@@ -239,7 +240,7 @@ pub fn emitEvent(target: ?window_mod.WindowHandle, label: ?[]const u8, name_json
 }
 
 pub fn evalJsByLabel(label: [:0]const u8, script: [:0]const u8) void {
-    const gpa = std.heap.smp_allocator;
+    const gpa = heap.gpa;
     const label_copy = gpa.dupeZ(u8, label) catch return;
     const script_copy = gpa.dupeZ(u8, script) catch {
         gpa.free(label_copy);
@@ -251,9 +252,9 @@ pub fn evalJsByLabel(label: [:0]const u8, script: [:0]const u8) void {
         script: [:0]u8,
 
         fn discard(self: *@This()) void {
-            std.heap.smp_allocator.free(self.label);
-            std.heap.smp_allocator.free(self.script);
-            std.heap.smp_allocator.destroy(self);
+            heap.gpa.free(self.label);
+            heap.gpa.free(self.script);
+            heap.gpa.destroy(self);
         }
 
         fn cleanup(ctx: ?*anyopaque) void {
@@ -264,11 +265,11 @@ pub fn evalJsByLabel(label: [:0]const u8, script: [:0]const u8) void {
             const self: *@This() = @ptrCast(@alignCast(ctx));
             defer discard(self);
 
-            const script_w = std.unicode.utf8ToUtf16LeAllocZ(std.heap.smp_allocator, self.script) catch return;
-            defer std.heap.smp_allocator.free(script_w);
+            const script_w = std.unicode.utf8ToUtf16LeAllocZ(heap.gpa, self.script) catch return;
+            defer heap.gpa.free(script_w);
 
             var engines: NativeEngines = .{};
-            _ = engines.reserve(std.heap.smp_allocator, 1);
+            _ = engines.reserve(heap.gpa, 1);
             internal.ensureWindowsMutex();
             internal.windows_mutex.lock();
             var webview: ?*webview2.ICoreWebView2 = null;
@@ -337,7 +338,7 @@ pub fn Bridge(
         /// bridge). False when registration couldn't start (`done` is not
         /// kept or called).
         pub fn setupUserContent(view: *webview2.ICoreWebView2, label: [:0]const u8, done: *webview2.ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler) bool {
-            const gpa = std.heap.smp_allocator;
+            const gpa = heap.gpa;
             const label_json = std.json.Stringify.valueAlloc(gpa, label, .{}) catch return false;
             defer gpa.free(label_json);
             // The page's IPC token lives only in the bridge's closure
@@ -370,7 +371,7 @@ pub fn Bridge(
         /// the page's JavaScript), and answers only engines still open.
         pub fn nativeInvoke(_: ?*anyopaque, engine: *native.Engine, call_id: u32, cmd: []const u8, args_json: []const u8) void {
             if (comptime !build_opts.native_ui) return;
-            const gpa = std.heap.smp_allocator;
+            const gpa = heap.gpa;
             const cmd_copy = gpa.dupe(u8, cmd) catch return;
             const args_copy = gpa.dupe(u8, args_json) catch {
                 gpa.free(cmd_copy);
@@ -396,7 +397,7 @@ pub fn Bridge(
 
             fn cleanup(ctx: ?*anyopaque) void {
                 const self: *NativeCall = @ptrCast(@alignCast(ctx));
-                const gpa = std.heap.smp_allocator;
+                const gpa = heap.gpa;
                 gpa.free(self.cmd);
                 gpa.free(self.args);
                 gpa.destroy(self);
@@ -406,7 +407,7 @@ pub fn Bridge(
                 if (comptime !build_opts.native_ui) return;
                 const self: *NativeCall = @ptrCast(@alignCast(ctx));
                 defer cleanup(ctx);
-                const gpa = std.heap.smp_allocator;
+                const gpa = heap.gpa;
                 var arena_state = std.heap.ArenaAllocator.init(gpa);
                 defer arena_state.deinit();
                 const arena = arena_state.allocator();
@@ -463,7 +464,7 @@ pub fn Bridge(
             fn onWorkerDone(self: *NativeReply, arena_state: std.heap.ArenaAllocator, res: ?[:0]const u8, err_name: ?[:0]const u8) void {
                 var a = arena_state;
                 defer a.deinit();
-                const gpa = std.heap.smp_allocator;
+                const gpa = heap.gpa;
                 self.ok = err_name == null;
                 self.text = gpa.dupe(u8, if (err_name) |e| e else res orelse "null") catch {
                     gpa.destroy(self);
@@ -474,8 +475,8 @@ pub fn Bridge(
 
             fn discard(ctx: ?*anyopaque) void {
                 const self: *NativeReply = @ptrCast(@alignCast(ctx));
-                std.heap.smp_allocator.free(self.text);
-                std.heap.smp_allocator.destroy(self);
+                heap.gpa.free(self.text);
+                heap.gpa.destroy(self);
             }
 
             fn deliver(ctx: ?*anyopaque) void {
@@ -499,7 +500,7 @@ pub fn Bridge(
             if (args.lpVtbl.TryGetWebMessageAsString(args, @ptrCast(&msg_w)) < 0 or msg_w == null) return;
             defer win32.CoTaskMemFree(msg_w);
 
-            const gpa = std.heap.smp_allocator;
+            const gpa = heap.gpa;
             const msg_all = std.mem.span(msg_w.?);
             if (msg_all.len > ipc.max_request_len) {
                 // Too large to take: answer by the id at its start.
@@ -553,7 +554,7 @@ pub fn Bridge(
 
         fn sendSuccessReply(view: *webview2.ICoreWebView2, id: ?u64, result_json: []const u8) void {
             if (id == null) return;
-            const gpa = std.heap.smp_allocator;
+            const gpa = heap.gpa;
             const reply = std.fmt.allocPrint(gpa, "{{\"__oriel_reply\":true,\"id\":{d},\"result\":{s}}}", .{ id.?, result_json }) catch return;
             defer gpa.free(reply);
 
@@ -565,7 +566,7 @@ pub fn Bridge(
 
         fn sendErrorReply(view: *webview2.ICoreWebView2, id: ?u64, err_name: []const u8) void {
             if (id == null) return;
-            const gpa = std.heap.smp_allocator;
+            const gpa = heap.gpa;
             const err_json = std.json.Stringify.valueAlloc(gpa, err_name, .{}) catch return;
             defer gpa.free(err_json);
             const reply = std.fmt.allocPrint(gpa, "{{\"__oriel_reply\":true,\"id\":{d},\"error\":{s}}}", .{ id.?, err_json }) catch return;

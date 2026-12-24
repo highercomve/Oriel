@@ -8,6 +8,7 @@
 //! text field), freed when the sheet ends.
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const apple = @import("../apple/apple.zig");
 
 const Object = apple.Object;
@@ -78,7 +79,7 @@ fn show(kind: Kind, view_id: apple.id, message: apple.id, default_text: apple.id
         alert.msgSend(Object, "window", .{}).msgSend(void, "setInitialFirstResponder:", .{field});
     }
 
-    const sheet = std.heap.smp_allocator.create(Sheet) catch {
+    const sheet = heap.gpa.create(Sheet) catch {
         // Answer like a dismissed dialog.
         answer(kind, handler, false, null);
         return;
@@ -100,7 +101,7 @@ fn onSheetEnd(block: *apple.ContextBlock, response: isize) callconv(.c) void {
     defer {
         apple.releaseBlock(sheet.handler);
         sheet.alert.release();
-        std.heap.smp_allocator.destroy(sheet);
+        heap.gpa.destroy(sheet);
     }
     const ok = response == NSAlertFirstButtonReturn;
     const text: apple.id = if (ok and sheet.field.value != null) sheet.field.msgSend(Object, "stringValue", .{}).value else null;

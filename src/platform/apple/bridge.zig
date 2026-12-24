@@ -11,6 +11,7 @@
 //! command may open or close windows (including its own) safely.
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const apple = @import("apple.zig");
 const objc = apple.objc;
 const Object = apple.Object;
@@ -60,19 +61,19 @@ const NativeEngines = struct {
     fn add(self: *NativeEngines, handle: window_mod.WindowHandle) void {
         if (comptime !build_opts.native_ui) return;
         const p = handle.native orelse return;
-        self.tokens.append(std.heap.smp_allocator, @as(*native.Surface, @ptrCast(@alignCast(p))).token) catch
+        self.tokens.append(heap.gpa, @as(*native.Surface, @ptrCast(@alignCast(p))).token) catch
             log.warn("out of memory: an event misses a native window", .{});
     }
 
     fn eval(self: *NativeEngines, script: [:0]const u8) void {
-        defer self.tokens.deinit(std.heap.smp_allocator);
+        defer self.tokens.deinit(heap.gpa);
         if (comptime !build_opts.native_ui) return;
         for (self.tokens.items) |t| if (native.get(t)) |surface| surface.engine.evalScript(script);
     }
 };
 
 pub fn evalJs(target: ?window_mod.WindowHandle, script: [:0]const u8) void {
-    const gpa = std.heap.smp_allocator;
+    const gpa = heap.gpa;
     const script_copy = gpa.dupeZ(u8, script) catch return;
 
     const Task = struct {
@@ -80,8 +81,8 @@ pub fn evalJs(target: ?window_mod.WindowHandle, script: [:0]const u8) void {
         script: [:0]u8,
 
         fn discard(self: *@This()) void {
-            std.heap.smp_allocator.free(self.script);
-            std.heap.smp_allocator.destroy(self);
+            heap.gpa.free(self.script);
+            heap.gpa.destroy(self);
         }
 
         fn cleanup(ctx: ?*anyopaque) void {
@@ -120,7 +121,7 @@ pub fn evalJs(target: ?window_mod.WindowHandle, script: [:0]const u8) void {
 }
 
 pub fn evalJsByLabel(label: [:0]const u8, script: [:0]const u8) void {
-    const gpa = std.heap.smp_allocator;
+    const gpa = heap.gpa;
     const label_copy = gpa.dupeZ(u8, label) catch return;
     const script_copy = gpa.dupeZ(u8, script) catch {
         gpa.free(label_copy);
@@ -132,9 +133,9 @@ pub fn evalJsByLabel(label: [:0]const u8, script: [:0]const u8) void {
         script: [:0]u8,
 
         fn discard(self: *@This()) void {
-            std.heap.smp_allocator.free(self.label);
-            std.heap.smp_allocator.free(self.script);
-            std.heap.smp_allocator.destroy(self);
+            heap.gpa.free(self.label);
+            heap.gpa.free(self.script);
+            heap.gpa.destroy(self);
         }
 
         fn cleanup(ctx: ?*anyopaque) void {
@@ -227,7 +228,7 @@ pub fn Bridge(
         /// the window and so its engine), and is answered by surface token.
         pub fn nativeInvoke(ctx: ?*anyopaque, token: u64, call_id: u32, cmd: []const u8, args_json: []const u8) void {
             _ = ctx; // the window is found again by its surface when the call runs
-            const gpa = std.heap.smp_allocator;
+            const gpa = heap.gpa;
             const call = gpa.create(NativeCall) catch return;
             call.* = .{ .token = token, .call_id = call_id, .arena_state = .init(gpa) };
             const a = call.arena_state.allocator();
@@ -245,7 +246,7 @@ pub fn Bridge(
 
             fn free(self: *NativeCall) void {
                 self.arena_state.deinit();
-                std.heap.smp_allocator.destroy(self);
+                heap.gpa.destroy(self);
             }
 
             fn discard(ctx: ?*anyopaque) void {
@@ -282,10 +283,10 @@ pub fn Bridge(
                     // Async: on the worker pool, answered from the main loop.
                     const worker_pool = pool orelse break :blk error.WorkerPoolNotRunning;
                     const req_json = std.fmt.allocPrint(arena, "{{\"cmd\":{f},\"args\":{s}}}", .{ std.json.fmt(self.cmd, .{}), if (self.args_json.len > 0) self.args_json else "null" }) catch break :blk error.OutOfMemory;
-                    const job = std.heap.smp_allocator.create(NativeReply) catch break :blk error.OutOfMemory;
+                    const job = heap.gpa.create(NativeReply) catch break :blk error.OutOfMemory;
                     job.* = .{ .token = self.token, .call_id = self.call_id };
-                    ipc.dispatchAsync(api.commands, worker_pool, std.heap.smp_allocator, req_json, worker_pool.io, job, NativeReply.onWorkerDone) catch |err| {
-                        std.heap.smp_allocator.destroy(job);
+                    ipc.dispatchAsync(api.commands, worker_pool, heap.gpa, req_json, worker_pool.io, job, NativeReply.onWorkerDone) catch |err| {
+                        heap.gpa.destroy(job);
                         break :blk err;
                     };
                     return;
@@ -304,7 +305,7 @@ pub fn Bridge(
             fn onWorkerDone(self: *NativeReply, arena_state: std.heap.ArenaAllocator, res: ?[:0]const u8, err_name: ?[:0]const u8) void {
                 var a = arena_state;
                 defer a.deinit();
-                const gpa = std.heap.smp_allocator;
+                const gpa = heap.gpa;
                 self.ok = err_name == null;
                 self.text = gpa.dupe(u8, if (err_name) |e| e else res orelse "null") catch {
                     gpa.destroy(self);
@@ -321,8 +322,8 @@ pub fn Bridge(
 
             fn drop(ctx: ?*anyopaque) void {
                 const self: *NativeReply = @ptrCast(@alignCast(ctx.?));
-                std.heap.smp_allocator.free(self.text);
-                std.heap.smp_allocator.destroy(self);
+                heap.gpa.free(self.text);
+                heap.gpa.destroy(self);
             }
         };
 
@@ -335,7 +336,7 @@ pub fn Bridge(
         /// Add the bridge script (with this window's label) and the message
         /// handler to a webview configuration's user content controller.
         pub fn setupUserContent(content: Object, handler: Object, label: [:0]const u8) !void {
-            const gpa = std.heap.smp_allocator;
+            const gpa = heap.gpa;
             const label_json = try std.json.Stringify.valueAlloc(gpa, label, .{});
             defer gpa.free(label_json);
             // The page's IPC token lives only in the bridge's closure (ipc.tokenScript).
@@ -401,7 +402,7 @@ pub fn Bridge(
                 return;
             }
 
-            var parse_arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
+            var parse_arena = std.heap.ArenaAllocator.init(heap.gpa);
             defer parse_arena.deinit();
             const temp_alloc = parse_arena.allocator();
 
@@ -418,7 +419,7 @@ pub fn Bridge(
             const caller_win = window_mod.getWindowByView(view.value);
             const win_label: ?[]const u8 = if (caller_win) |w| w.label else null;
             const transport: Transport = .{ .reply = reply };
-            Dispatch.run(transport, std.heap.smp_allocator, temp_alloc, message_request, req_slice, page_url, win_label, if (view.value) |v| @intFromPtr(v) else 0) catch |err| {
+            Dispatch.run(transport, heap.gpa, temp_alloc, message_request, req_slice, page_url, win_label, if (view.value) |v| @intFromPtr(v) else 0) catch |err| {
                 transport.settle(null, ipc.errorText(err));
             };
         }

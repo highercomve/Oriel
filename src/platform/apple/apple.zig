@@ -10,6 +10,7 @@
 //! `objc.AutoreleasePool`.
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 pub const objc = @import("objc.zig");
 
 pub const c = objc.c;
@@ -104,7 +105,7 @@ pub fn defineClass(comptime prefix: []const u8, protocols: []const [:0]const u8,
 pub fn defineSubclass(comptime prefix: []const u8, comptime superclass: [:0]const u8, protocols: []const [:0]const u8, methods: anytype) Class {
     const n = class_counter.fetchAdd(1, .monotonic);
     // The runtime keeps using the name, so it must outlive the class: never freed.
-    const name = std.fmt.allocPrintSentinel(std.heap.smp_allocator, "{s}{d}", .{ prefix, n }, 0) catch
+    const name = std.fmt.allocPrintSentinel(heap.gpa, "{s}{d}", .{ prefix, n }, 0) catch
         std.debug.panic("out of memory defining {s}", .{prefix});
     const cls = objc.allocateClassPair(class(superclass), name) orelse
         std.debug.panic("objc_allocateClassPair({s}) failed", .{name});

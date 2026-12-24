@@ -70,6 +70,8 @@ be linked.
 | [karlseguin/http.zig](https://github.com/karlseguin/http.zig) | HTTP server | ✅ master = 0.16 ("experimental") | Only for ghostreel-style local media serving with HTTP range requests. Windows builds apply `tools/patch_httpz.zig` (Winsock shutdown errors it treats as `unreachable`; upstream candidate). |
 | [vrischmann/zig-sqlite](https://github.com/vrischmann/zig-sqlite) | SQLite wrapper | ⚠️ master tracks Zig master; branch `update-zig-0.16.0` | Or compile the SQLite C amalgamation directly. sqlite-vec is also a C amalgamation. |
 | [sam701/zig-toml](https://github.com/sam701/zig-toml) | TOML | ✅ branch `zig-0.16` | Config files. |
+| [highercomve/ziglaws](https://github.com/highercomve/ziglaws) | Compile-time state machines, `zig build laws` | ✅ `minimum_zig_version = 0.16.0` | std only. The updater's install order. |
+| [highercomve/zigward](https://github.com/highercomve/zigward) | Allocator that finds memory misuse | ✅ `minimum_zig_version = 0.16.0` | std only. `oriel.gpa`, except on Android. |
 | [zigimg/zigimg](https://github.com/zigimg/zigimg) | PNG/JPEG decode and encode | ✅ `minimum_zig_version = 0.16.0` | Clipboard images, thumbnails. |
 | [asg017/sqlite-vec](https://github.com/asg017/sqlite-vec) | SQLite vector search extension (`v0.1.9` amalgamation) | ✅ C99 amalgamation | Opt-in (`-Dsqlite_vec`). Static extension (`vec0`). License: MIT OR Apache-2.0. |
 | [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) | LLM inference engine (`b10809` tarball) | ✅ Built with Zig package manager + clang | Opt-in (`-Dllama`). CPU backend with shared GGML. License: MIT. |

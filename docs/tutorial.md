@@ -123,7 +123,7 @@ pub const Events = struct {
 const events = oriel.App.events(Events);
 
 /// Lives as long as the app, so it can't use a command's arena.
-const persistent = std.heap.smp_allocator;
+const persistent = oriel.gpa;
 var notes: std.ArrayList(Note) = .empty;
 var next_id: u32 = 1;
 
@@ -226,7 +226,7 @@ pub const Events = struct {
 };
 const events = oriel.App.events(Events);
 
-const persistent = std.heap.smp_allocator;
+const persistent = oriel.gpa;
 var db: ?sql.Db = null;
 
 fn setup() !void {

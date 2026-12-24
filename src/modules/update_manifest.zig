@@ -512,6 +512,7 @@ test "Semver parsing, ordering, and prefix handling" {
 }
 
 test "Manifest v2 sign, format, and verify with all fields" {
+    // LAWS.md: updates-are-signed
     const allocator = std.testing.allocator;
 
     const seed: [32]u8 = [_]u8{42} ** 32;
@@ -643,6 +644,7 @@ test "unpadded base64 of the right length is rejected, not decoded past the buff
 }
 
 test "Field validation: control chars, sha256, urls, format" {
+    // LAWS.md: updates-are-signed
     const allocator = std.testing.allocator;
     const kp = try Ed25519.KeyPair.generateDeterministic([_]u8{11} ** 32);
 
@@ -738,6 +740,7 @@ test "manifest target accepts x86_64-windows" {
 }
 
 test "combined manifest: per-target verify, tampering, mixing" {
+    // LAWS.md: updates-are-signed
     const allocator = std.testing.allocator;
     const kp = try Ed25519.KeyPair.generateDeterministic([_]u8{7} ** 32);
     var pk_b64: [PUBLIC_KEY_B64_LEN]u8 = undefined;
@@ -801,4 +804,17 @@ test "combined manifest: per-target verify, tampering, mixing" {
     defer allocator.free(ojson);
     try std.testing.expectError(error.VersionMismatch, combine(allocator, &.{ jsons[0], ojson }, .{}));
     try std.testing.expectError(error.NoManifests, combine(allocator, &.{}, .{}));
+}
+
+test "a manifest of the wrong shape is refused before its signature is read" {
+    // LAWS.md: updates-are-signed
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const key = "A" ** (PUBLIC_KEY_B64_LEN - 1) ++ "=";
+    for ([_][]const u8{ "[]", "null", "\"x\"", "{\"platforms\":[]}", "{\"platforms\":null}", "{" }) |json| {
+        try std.testing.expectError(error.InvalidManifest, verifyForTarget(arena_state.allocator(), json, key, "x86_64-linux", .{}));
+    }
+    const url = "https://example.com/app";
+    try validateManifestFields("dev.app", "1.0.0", "x86_64-linux", "raw", 1, "a" ** 64, url, 1, false);
+    try std.testing.expectError(error.InvalidExpiration, validateManifestFields("dev.app", "1.0.0", "x86_64-linux", "raw", 1, "a" ** 64, url, 0, false));
 }

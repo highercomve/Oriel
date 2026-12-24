@@ -38,7 +38,7 @@ pub const Commands = struct {
     /// Start a new game in Zig on the `w`×`h` board at `dpr`; false
     /// without the native renderer (the page then stays in JS).
     pub fn zig_start(_: std.mem.Allocator, args: struct { w: f32, h: f32, dpr: f32, settings: ZigSettings }) bool {
-        if (comptime !native) return false else return zig.start(std.heap.smp_allocator, io, args.w, args.h, args.dpr, zigSettings(args.settings));
+        if (comptime !native) return false else return zig.start(oriel.gpa, io, args.w, args.h, args.dpr, zigSettings(args.settings));
     }
 
     /// Back to the page's JS (it draws its canvas again).

@@ -297,7 +297,7 @@ fn toggle() void { // a worker: start and stop block
         _ = oriel.dictation.start(.{}) catch return;
         oriel.android.setTile(true, "Listening…");
     } else {
-        var arena: std.heap.ArenaAllocator = .init(std.heap.smp_allocator);
+        var arena: std.heap.ArenaAllocator = .init(oriel.gpa);
         defer arena.deinit();
         const r = oriel.dictation.stop(arena.allocator()) catch return;
         oriel.android.commitText(r.text) catch {}; // error.NoKeyboard under another keyboard

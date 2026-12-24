@@ -3,6 +3,7 @@
 //! menu bar and quitting.
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const apple = @import("../apple/apple.zig");
 const objc = apple.objc;
 const Object = apple.Object;
@@ -81,7 +82,7 @@ pub fn dispatchWithCleanup(
         if (cleanup) |c| c(ctx) else log.warn("dispatchToMainThread: dropped a task queued after shutdown", .{});
         return;
     }
-    task_queue.append(std.heap.smp_allocator, .{ .run_fn = func, .ctx = ctx, .cleanup_fn = cleanup }) catch {
+    task_queue.append(heap.gpa, .{ .run_fn = func, .ctx = ctx, .cleanup_fn = cleanup }) catch {
         task_mutex.unlock();
         log.err("dispatchToMainThread failed: out of memory", .{});
         if (cleanup) |c| c(ctx);
@@ -113,7 +114,7 @@ fn takeTasks() ?std.ArrayList(Task) {
 
 pub fn processDispatchQueue() void {
     var tasks = takeTasks() orelse return;
-    defer tasks.deinit(std.heap.smp_allocator);
+    defer tasks.deinit(heap.gpa);
     const pool = objc.AutoreleasePool.init();
     defer pool.deinit();
     for (tasks.items) |t| t.run_fn(t.ctx);
@@ -126,7 +127,7 @@ pub fn processDispatchQueue() void {
 fn drainAtShutdown() void {
     while (takeTasks()) |taken| {
         var tasks = taken;
-        defer tasks.deinit(std.heap.smp_allocator);
+        defer tasks.deinit(heap.gpa);
         const pool = objc.AutoreleasePool.init();
         defer pool.deinit();
         for (tasks.items) |t| {
@@ -336,7 +337,7 @@ fn applicationOpenURLs(_: apple.id, _: apple.c.SEL, _: apple.id, urls: apple.id)
     const arr: Object = .{ .value = urls };
     const n = arr.msgSend(c_ulong, "count", .{});
     var paths: std.ArrayList([]const u8) = .empty;
-    defer paths.deinit(std.heap.smp_allocator);
+    defer paths.deinit(heap.gpa);
     for (0..n) |i| {
         const url = arr.msgSend(Object, "objectAtIndex:", .{@as(c_ulong, i)});
         if (!apple.isTrue(url.msgSend(apple.c.BOOL, "isFileURL", .{}))) {
@@ -345,7 +346,7 @@ fn applicationOpenURLs(_: apple.id, _: apple.c.SEL, _: apple.id, urls: apple.id)
         }
         if (!build_opts.share) continue;
         const path = apple.utf8(url.msgSend(Object, "path", .{})) orelse continue;
-        paths.append(std.heap.smp_allocator, path) catch return;
+        paths.append(heap.gpa, path) catch return;
     }
     if (paths.items.len == 0) return;
     if (finished_launching) if (App.getWindow("main")) |w| w.show();
@@ -595,7 +596,7 @@ pub fn Shell(comptime api: App.Api, comptime config: App.Config) type {
             // Single instance: a later launch hands its arguments to the
             // running one and exits here, before any UI.
             if (config.on_second_instance != null) {
-                const gpa = std.heap.smp_allocator;
+                const gpa = heap.gpa;
                 const argc: usize = @intCast(@max(_NSGetArgc().*, 0));
                 const argv = _NSGetArgv().*;
                 if (gpa.alloc([]const u8, argc -| 1)) |args| {

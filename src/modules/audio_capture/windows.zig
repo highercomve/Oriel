@@ -8,6 +8,7 @@
 //! with silence so a caller never blocks on a quiet system.
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const oriel = @import("../../oriel.zig");
 const common = @import("common.zig");
 const win32 = @import("../../platform/windows/win32.zig");
@@ -417,7 +418,7 @@ pub const Stream = struct {
     silent_frames: u64 = 0,
     total_frames: u64 = 0,
 
-    const gpa = std.heap.smp_allocator;
+    const gpa = heap.gpa;
 
     /// Open `source`: a `Source.name`, null for the default microphone, or
     /// "loopback" for what the default output device plays. `app_name` is

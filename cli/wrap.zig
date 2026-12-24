@@ -283,7 +283,7 @@ pub fn run(ctx: Context, cmd: Command) !u8 {
         \\fn setup() !void {{
         \\    // Phones have no tray: there this block isn't even built.
         \\    if (oriel.tray.available) {{
-        \\        tray = try oriel.tray.Tray.create(std.heap.smp_allocator, .{{
+        \\        tray = try oriel.tray.Tray.create(oriel.gpa, .{{
         \\            .id = "{f}",
         \\            .title = "{f}",
         \\            .tooltip = "{f}",

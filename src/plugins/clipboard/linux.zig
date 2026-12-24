@@ -18,6 +18,7 @@
 //! MIME type, which data-control readers look for.
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const wayland = @import("wayland");
 const gdk = @import("gdk");
 const glib = @import("glib");
@@ -40,7 +41,7 @@ const max_read_bytes = 256 * 1024 * 1024;
 const g_type_string: usize = 16 << 2;
 
 /// The last data this process put on the clipboard. Written on the main
-/// thread, read by workers; allocated with `smp_allocator`.
+/// thread, read by workers; allocated with `heap.gpa`.
 var last_mutex: glib.Mutex = std.mem.zeroes(glib.Mutex); // static GMutex needs no init
 var last_text: ?[]u8 = null;
 var last_image: ?[]u8 = null;
@@ -74,12 +75,12 @@ fn ownCopy(gpa: std.mem.Allocator, kind: Kind) !?[]u8 {
 }
 
 fn remember(kind: Kind, data: []const u8) !void {
-    const copy = try std.heap.smp_allocator.dupe(u8, data);
+    const copy = try heap.gpa.dupe(u8, data);
     last_mutex.lock();
     defer last_mutex.unlock();
     // The clipboard holds one thing: forget the other kind.
-    if (last_text) |t| std.heap.smp_allocator.free(t);
-    if (last_image) |i| std.heap.smp_allocator.free(i);
+    if (last_text) |t| heap.gpa.free(t);
+    if (last_image) |i| heap.gpa.free(i);
     last_text = null;
     last_image = null;
     switch (kind) {
@@ -114,8 +115,8 @@ fn setContent(value: *const gobject.Value) !void {
 }
 
 fn writeTextMain(text: []const u8) !void {
-    const text_z = try std.heap.smp_allocator.dupeZ(u8, text);
-    defer std.heap.smp_allocator.free(text_z);
+    const text_z = try heap.gpa.dupeZ(u8, text);
+    defer heap.gpa.free(text_z);
     // Remember first: a reader that sees our marker must find the new data.
     try remember(.text, text);
     var value = std.mem.zeroes(gobject.Value);
@@ -161,7 +162,7 @@ pub fn readTextAsync(callback: TextCallback, user_data: ?*anyopaque) void {
 
         fn onFinish(source: ?*gobject.Object, res: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
             const self: *@This() = @ptrCast(@alignCast(data));
-            defer std.heap.smp_allocator.destroy(self);
+            defer heap.gpa.destroy(self);
             const clipboard: *gdk.Clipboard = @ptrCast(source.?);
             var err: ?*glib.Error = null;
             if (clipboard.readTextFinish(res, &err)) |s| {
@@ -175,7 +176,7 @@ pub fn readTextAsync(callback: TextCallback, user_data: ?*anyopaque) void {
             self.callback(error.ClipboardReadFailed, self.user_data);
         }
     };
-    const req = std.heap.smp_allocator.create(Req) catch |err| return callback(err, user_data);
+    const req = heap.gpa.create(Req) catch |err| return callback(err, user_data);
     req.* = .{ .callback = callback, .user_data = user_data };
     cb.readTextAsync(null, &Req.onFinish, req);
 }
@@ -190,7 +191,7 @@ pub fn readImageAsync(callback: ImageCallback, user_data: ?*anyopaque) void {
 
         fn onFinish(source: ?*gobject.Object, res: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
             const self: *@This() = @ptrCast(@alignCast(data));
-            defer std.heap.smp_allocator.destroy(self);
+            defer heap.gpa.destroy(self);
             const clipboard: *gdk.Clipboard = @ptrCast(source.?);
             var err: ?*glib.Error = null;
             const texture = clipboard.readTextureFinish(res, &err) orelse {
@@ -206,7 +207,7 @@ pub fn readImageAsync(callback: ImageCallback, user_data: ?*anyopaque) void {
             self.callback(@as([*]const u8, @ptrCast(ptr))[0..size], self.user_data);
         }
     };
-    const req = std.heap.smp_allocator.create(Req) catch |err| return callback(err, user_data);
+    const req = heap.gpa.create(Req) catch |err| return callback(err, user_data);
     req.* = .{ .callback = callback, .user_data = user_data };
     cb.readTextureAsync(null, &Req.onFinish, req);
 }
@@ -226,12 +227,12 @@ const MainCall = struct {
     /// The worker timed out before `start` ran: don't start.
     canceled: bool = false,
     op: Op,
-    /// Input of writes; result of reads (smp_allocator).
+    /// Input of writes; result of reads (`heap.gpa`).
     data: ?[]u8 = null,
     err: ?anyerror = null,
 
     const Op = enum { read_text, read_image, write_text, write_image };
-    const gpa = std.heap.smp_allocator;
+    const gpa = heap.gpa;
 
     fn release(self: *MainCall) void {
         if (self.refs.fetchSub(1, .acq_rel) != 1) return;
@@ -348,8 +349,8 @@ const Offer = struct {
     fn onEvent(_: *ext.DataControlOfferV1, event: ext.DataControlOfferV1.Event, self: *Offer) void {
         switch (event) {
             .offer => |o| {
-                const mime = std.heap.smp_allocator.dupe(u8, std.mem.span(o.mime_type)) catch return;
-                self.mimes.append(std.heap.smp_allocator, mime) catch std.heap.smp_allocator.free(mime);
+                const mime = heap.gpa.dupe(u8, std.mem.span(o.mime_type)) catch return;
+                self.mimes.append(heap.gpa, mime) catch heap.gpa.free(mime);
             },
         }
     }
@@ -368,13 +369,13 @@ const Device = struct {
         switch (event) {
             // The offer's MIME types follow right after this event: listen now.
             .data_offer => |d| {
-                const o = std.heap.smp_allocator.create(Offer) catch {
+                const o = heap.gpa.create(Offer) catch {
                     d.id.destroy();
                     return;
                 };
                 o.* = .{ .offer = d.id };
-                self.offers.append(std.heap.smp_allocator, o) catch {
-                    std.heap.smp_allocator.destroy(o);
+                self.offers.append(heap.gpa, o) catch {
+                    heap.gpa.destroy(o);
                     d.id.destroy();
                     return;
                 };
@@ -394,11 +395,11 @@ const Device = struct {
     fn deinit(self: *Device) void {
         for (self.offers.items) |o| {
             o.offer.destroy();
-            for (o.mimes.items) |m| std.heap.smp_allocator.free(m);
-            o.mimes.deinit(std.heap.smp_allocator);
-            std.heap.smp_allocator.destroy(o);
+            for (o.mimes.items) |m| heap.gpa.free(m);
+            o.mimes.deinit(heap.gpa);
+            heap.gpa.destroy(o);
         }
-        self.offers.deinit(std.heap.smp_allocator);
+        self.offers.deinit(heap.gpa);
     }
 };
 
@@ -508,13 +509,13 @@ pub fn readImage(gpa: std.mem.Allocator) !?[]u8 {
 /// the main loop to do it.
 pub fn writeText(text: []const u8) !void {
     if (onMainThread()) return writeTextMain(text);
-    _ = try MainCall.run(std.heap.smp_allocator, .write_text, text);
+    _ = try MainCall.run(heap.gpa, .write_text, text);
 }
 
 /// Write a PNG image to the system clipboard. Any thread, like `writeText`.
 pub fn writeImage(png_bytes: []const u8) !void {
     if (onMainThread()) return writeImageMain(png_bytes);
-    _ = try MainCall.run(std.heap.smp_allocator, .write_image, png_bytes);
+    _ = try MainCall.run(heap.gpa, .write_image, png_bytes);
 }
 
 pub fn check(gpa: std.mem.Allocator, _: oriel.CheckContext) !oriel.Check {

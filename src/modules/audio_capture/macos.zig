@@ -18,6 +18,7 @@
 //! executable, it asks on behalf of the terminal that started it).
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const apple = @import("../../platform/apple/apple.zig");
 const oriel = @import("../../oriel.zig");
 const common = @import("common.zig");
@@ -201,7 +202,7 @@ pub const Stream = struct {
             .denied, .restricted => return error.MicrophonePermissionDenied,
             .not_determined, .authorized => {},
         }
-        const gpa = std.heap.smp_allocator;
+        const gpa = heap.gpa;
         const state = try gpa.create(State);
         errdefer gpa.destroy(state);
         state.* = .{ .ring = try gpa.alloc(f32, rate * 2) }; // 2 s of slack
@@ -242,7 +243,7 @@ pub const Stream = struct {
     }
 
     fn openTap(rate: u32) !Stream {
-        const gpa = std.heap.smp_allocator;
+        const gpa = heap.gpa;
         const state = try gpa.create(State);
         errdefer gpa.destroy(state);
         state.* = .{ .ring = try gpa.alloc(f32, rate * 2) };
@@ -264,7 +265,7 @@ pub const Stream = struct {
         self.state.running = false;
         _ = c.pthread_cond_broadcast(&self.state.cond);
         _ = c.pthread_mutex_unlock(&self.state.mutex);
-        const gpa = std.heap.smp_allocator;
+        const gpa = heap.gpa;
         // Synchronous: no callback runs after these return.
         if (self.queue) |q| {
             _ = AudioQueueStop(q, 1);

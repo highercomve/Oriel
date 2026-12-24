@@ -9,6 +9,7 @@
 //! threads are dispatched to the main thread via Shell.runOnMainThread or Shell.dispatchWithCleanup.
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const zigimg = @import("zigimg");
 const win32 = @import("../../platform/windows/win32.zig");
 const ShellMod = @import("../../platform/windows/Shell.zig");
@@ -67,8 +68,8 @@ fn readTextMain(gpa: std.mem.Allocator) ![]u8 {
 }
 
 fn writeTextMain(text: []const u8) !void {
-    const u16_slice = try std.unicode.utf8ToUtf16LeAllocZ(std.heap.smp_allocator, text);
-    defer std.heap.smp_allocator.free(u16_slice);
+    const u16_slice = try std.unicode.utf8ToUtf16LeAllocZ(heap.gpa, text);
+    defer heap.gpa.free(u16_slice);
 
     const byte_len = (u16_slice.len + 1) * @sizeOf(u16);
     const hMem = win32.GlobalAlloc(win32.GMEM_MOVEABLE, byte_len) orelse return error.OutOfMemory;
@@ -169,12 +170,12 @@ fn readImageMain(gpa: std.mem.Allocator) !?[]u8 {
 }
 
 fn writeImageMain(png_bytes: []const u8) !void {
-    var img = zigimg.Image.fromMemory(std.heap.smp_allocator, png_bytes) catch return error.InvalidImage;
-    defer img.deinit(std.heap.smp_allocator);
-    img.convert(std.heap.smp_allocator, .rgba32) catch return error.InvalidImage;
+    var img = zigimg.Image.fromMemory(heap.gpa, png_bytes) catch return error.InvalidImage;
+    defer img.deinit(heap.gpa);
+    img.convert(heap.gpa, .rgba32) catch return error.InvalidImage;
 
-    const dib = common.rgbaToDib(std.heap.smp_allocator, @intCast(img.width), @intCast(img.height), img.pixels.asBytes()) catch return error.InvalidImage;
-    defer std.heap.smp_allocator.free(dib);
+    const dib = common.rgbaToDib(heap.gpa, @intCast(img.width), @intCast(img.height), img.pixels.asBytes()) catch return error.InvalidImage;
+    defer heap.gpa.free(dib);
 
     const hDib = win32.GlobalAlloc(win32.GMEM_MOVEABLE, dib.len) orelse return error.OutOfMemory;
     var dib_success = false;
@@ -298,7 +299,7 @@ pub fn readImage(gpa: std.mem.Allocator) !?[]u8 {
 pub fn writeText(text: []const u8) !void {
     var call = WorkerCall{
         .op = .write_text,
-        .gpa = std.heap.smp_allocator,
+        .gpa = heap.gpa,
         .input = text,
     };
     try dispatchSync(&call);
@@ -307,7 +308,7 @@ pub fn writeText(text: []const u8) !void {
 pub fn writeImage(png_bytes: []const u8) !void {
     var call = WorkerCall{
         .op = .write_image,
-        .gpa = std.heap.smp_allocator,
+        .gpa = heap.gpa,
         .input = png_bytes,
     };
     try dispatchSync(&call);
@@ -319,10 +320,10 @@ const AsyncTextReq = struct {
 
     fn run(ctx: ?*anyopaque) void {
         const self: *@This() = @ptrCast(@alignCast(ctx orelse return));
-        defer std.heap.smp_allocator.destroy(self);
-        const res = readTextMain(std.heap.smp_allocator);
+        defer heap.gpa.destroy(self);
+        const res = readTextMain(heap.gpa);
         if (res) |data| {
-            defer std.heap.smp_allocator.free(data);
+            defer heap.gpa.free(data);
             self.callback(data, self.user_data);
         } else |err| {
             self.callback(err, self.user_data);
@@ -331,7 +332,7 @@ const AsyncTextReq = struct {
 
     fn cleanup(ctx: ?*anyopaque) void {
         const self: *@This() = @ptrCast(@alignCast(ctx orelse return));
-        defer std.heap.smp_allocator.destroy(self);
+        defer heap.gpa.destroy(self);
         self.callback(error.AppNotRunning, self.user_data);
     }
 };
@@ -340,7 +341,7 @@ pub fn readTextAsync(callback: TextCallback, user_data: ?*anyopaque) void {
     if (ShellMod.main_thread_id == 0) {
         return callback(error.AppNotRunning, user_data);
     }
-    const req = std.heap.smp_allocator.create(AsyncTextReq) catch |err| {
+    const req = heap.gpa.create(AsyncTextReq) catch |err| {
         return callback(err, user_data);
     };
     req.* = .{ .callback = callback, .user_data = user_data };
@@ -357,10 +358,10 @@ const AsyncImageReq = struct {
 
     fn run(ctx: ?*anyopaque) void {
         const self: *@This() = @ptrCast(@alignCast(ctx orelse return));
-        defer std.heap.smp_allocator.destroy(self);
-        const res = readImageMain(std.heap.smp_allocator);
+        defer heap.gpa.destroy(self);
+        const res = readImageMain(heap.gpa);
         if (res) |data| {
-            defer if (data) |d| std.heap.smp_allocator.free(d);
+            defer if (data) |d| heap.gpa.free(d);
             self.callback(data, self.user_data);
         } else |err| {
             self.callback(err, self.user_data);
@@ -369,7 +370,7 @@ const AsyncImageReq = struct {
 
     fn cleanup(ctx: ?*anyopaque) void {
         const self: *@This() = @ptrCast(@alignCast(ctx orelse return));
-        defer std.heap.smp_allocator.destroy(self);
+        defer heap.gpa.destroy(self);
         self.callback(error.AppNotRunning, self.user_data);
     }
 };
@@ -378,7 +379,7 @@ pub fn readImageAsync(callback: ImageCallback, user_data: ?*anyopaque) void {
     if (ShellMod.main_thread_id == 0) {
         return callback(error.AppNotRunning, user_data);
     }
-    const req = std.heap.smp_allocator.create(AsyncImageReq) catch |err| {
+    const req = heap.gpa.create(AsyncImageReq) catch |err| {
         return callback(err, user_data);
     };
     req.* = .{ .callback = callback, .user_data = user_data };

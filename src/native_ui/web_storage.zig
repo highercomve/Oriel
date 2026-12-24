@@ -16,6 +16,7 @@
 //! file is replaced whole (written beside it, then renamed over it).
 
 const std = @import("std");
+const heap = @import("../core/heap.zig");
 const builtin = @import("builtin");
 const App = @import("../core/App.zig");
 const internal = @import("../core/internal.zig");
@@ -35,7 +36,7 @@ var dirty = false;
 var dir_path: ?[]u8 = null;
 
 /// Tests only: the allocator the store hydrates, saves and keeps through
-/// (null: the process's) — smp_allocator can't be wrapped for fault tests.
+/// (null: the process's) — `heap.gpa` can't be wrapped for fault tests.
 var test_gpa: ?std.mem.Allocator = null;
 
 /// Tests only: stands for the app's real data directory (null: the OS's,
@@ -44,7 +45,7 @@ var test_gpa: ?std.mem.Allocator = null;
 var test_data_dir: ?[]const u8 = null;
 
 fn gpa() std.mem.Allocator {
-    return test_gpa orelse std.heap.smp_allocator;
+    return test_gpa orelse heap.gpa;
 }
 
 fn io() std.Io {

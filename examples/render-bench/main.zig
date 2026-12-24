@@ -273,7 +273,7 @@ pub const Commands = struct {
     /// The canvas balls in Zig (zig_balls.zig): start `count` balls in
     /// <canvas id="zigballs"> for `ms`; false without the native renderer.
     pub fn zig_balls(_: std.mem.Allocator, args: struct { count: u32, ms: f64 }) bool {
-        if (comptime !oriel.options.native_ui) return false else return zig_balls_mod.start(std.heap.smp_allocator, io, args.count, args.ms);
+        if (comptime !oriel.options.native_ui) return false else return zig_balls_mod.start(oriel.gpa, io, args.count, args.ms);
     }
 
     /// The Zig run's frame rate and per-frame cost (done: it ended; the

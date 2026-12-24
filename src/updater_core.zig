@@ -21,6 +21,7 @@ pub const backend = switch (target.os) {
 
 // Pure-std manifest parsing and verification module
 pub const update_manifest = @import("modules/update_manifest.zig");
+const Pass = @import("modules/updater/install_pass.zig").Pass;
 pub const Semver = update_manifest.Semver;
 pub const Manifest = update_manifest.Manifest;
 
@@ -486,6 +487,18 @@ pub fn download(
     }
 }
 
+/// Replaces `dest_path` with a file that passed every check before it.
+fn installFile(ready: Pass.State(.ready), io: std.Io, gpa: std.mem.Allocator, dir: std.Io.Dir, name: []const u8, dest_path: [:0]const u8) !Pass.State(.installed) {
+    try backend.installFile(io, gpa, dir, name, dest_path);
+    return ready.go(.installed);
+}
+
+/// The same for a macOS `.app`.
+fn installBundle(ready: Pass.State(.ready), io: std.Io, gpa: std.mem.Allocator, dir: std.Io.Dir, name: []const u8, bundle: []const u8) !Pass.State(.installed) {
+    try backend.installBundle(io, gpa, dir, name, bundle);
+    return ready.go(.installed);
+}
+
 fn downloadInternal(
     io: std.Io,
     gpa: std.mem.Allocator,
@@ -558,6 +571,8 @@ fn downloadInternal(
     if (response.head.status.class() == .server_error) return error.ServerError;
     if (response.head.status != .ok) return error.BadHttpStatus;
 
+    var pass: Pass.Run = .{};
+    const receiving = try pass.enter();
     const content_length = response.head.content_length;
     var downloaded_bytes: u64 = 0;
 
@@ -625,6 +640,7 @@ fn downloadInternal(
     if (!update_manifest.eqlSha256Hex(&computed_hex, update.sha256)) {
         return error.PayloadHashMismatch;
     }
+    const verified = try receiving.go(.verified);
 
     // Close download file
     temp_file.close(io);
@@ -634,7 +650,7 @@ fn downloadInternal(
     if (update_manifest.isAppBundleFormat(update.format)) {
         if (comptime !@hasDecl(backend, "installBundle")) return error.UnsupportedFormat;
         const bundle = backend.enclosingBundle(real_dest_path) orelse return error.NotInAppBundle;
-        try backend.installBundle(io, gpa, parent_dir, temp_dl_name, bundle);
+        _ = try installBundle(try verified.go(.ready), io, gpa, parent_dir, temp_dl_name, bundle);
         // The executable's path (now inside the new bundle): `restart`
         // finds the bundle from it and relaunches that.
         return try gpa.dupe(u8, real_dest_path);
@@ -643,6 +659,7 @@ fn downloadInternal(
     // Decompression decided strictly by signed format field
     const is_gzip = update_manifest.isGzipFormat(update.format);
     if (is_gzip) {
+        const unpacking = try verified.go(.unpacking);
         const temp_decomp_name = try std.fmt.allocPrint(gpa, "{s}.tmp_decomp.{d}.{x}", .{ target_file_name, backend.processId(), rand_val });
         defer gpa.free(temp_decomp_name);
 
@@ -683,11 +700,11 @@ fn downloadInternal(
         temp_exists = false;
 
         // Atomically install decompressed binary over target
-        try backend.installFile(io, gpa, parent_dir, temp_decomp_name, real_dest_path);
+        _ = try installFile(try unpacking.go(.ready), io, gpa, parent_dir, temp_decomp_name, real_dest_path);
         decomp_exists = false;
     } else {
         // Atomically install download file over target
-        try backend.installFile(io, gpa, parent_dir, temp_dl_name, real_dest_path);
+        _ = try installFile(try verified.go(.ready), io, gpa, parent_dir, temp_dl_name, real_dest_path);
         temp_exists = false;
     }
 
@@ -1367,6 +1384,7 @@ fn writeExpanded(reader: *std.Io.Reader, writer: *std.Io.Writer, max_size: usize
 }
 
 test "gzip expansion stops before writing beyond its limit" {
+    // LAWS.md: updates-stay-bounded
     var input: std.Io.Reader = .fixed(&test_payload_gz);
     var window: [std.compress.flate.max_window_len]u8 = undefined;
     var decompress: std.compress.flate.Decompress = .init(&input, .gzip, &window);

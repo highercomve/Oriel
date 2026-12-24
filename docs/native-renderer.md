@@ -357,7 +357,7 @@ var game: Game = undefined;
 pub fn start() bool {
     const window = oriel.App.getWindow("main") orelse return false;
     const target = canvas.Canvas.open(window, "game") orelse return false; // not rendered yet
-    game = .{ .window = window, .target = target, .program = .init(std.heap.smp_allocator) };
+    game = .{ .window = window, .target = target, .program = .init(oriel.gpa) };
     canvas.onFrame(window, &game, Game.frame) catch return false;
     return true;
 }

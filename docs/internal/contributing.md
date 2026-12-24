@@ -138,6 +138,27 @@ scripts/gen-bindings.sh                  # requires xsltproc
 zig build --fork=deps/gobject/bindings
 ```
 
+### Laws (`zig build laws`)
+
+[LAWS.md](../../LAWS.md) lists rules that must not break again, such as never
+opening an empty store over a file that couldn't be read. `zig build laws`
+runs each law's tests, then breaks the code that keeps it, one condition at a
+time in a copy, and fails if no test notices. It takes about half a minute.
+
+A law names its tests and the function it protects, and each test names the law
+in a comment. Laws can only use code that compiles on its own (see
+`src/laws_tests.zig`). The order an update is installed in is checked by the
+compiler instead (`src/modules/updater/install_pass.zig`). Both use
+[ziglaws](https://github.com/highercomve/ziglaws).
+
+### One heap
+
+Oriel's own code allocates with `src/core/heap.zig`'s `gpa`, never with
+`std.heap.smp_allocator`, so on desktop and iOS a double free, an overflow or a
+write after free stops it, in tests and in apps. `-Dchecked_heap=false` builds
+without that. The updater is the exception: it is also a module of its own that
+uses only `std`.
+
 ### Memory-safety review checklist
 
 Every change must follow the read-only memory-safety review procedure detailed in

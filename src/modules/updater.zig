@@ -9,6 +9,7 @@
 pub const available = true;
 
 const std = @import("std");
+const heap = @import("../core/heap.zig");
 const internal = @import("../core/internal.zig");
 const builtin = @import("builtin");
 const Ed25519 = std.crypto.sign.Ed25519;
@@ -67,7 +68,7 @@ fn resetState(io: std.Io, alloc: std.mem.Allocator) void {
 }
 
 fn getAllocator(config_allocator: ?std.mem.Allocator) std.mem.Allocator {
-    return config_allocator orelse std.heap.smp_allocator;
+    return config_allocator orelse heap.gpa;
 }
 
 /// Helper progress callback that emits an `updater://progress` event to JS via `internal.emit`.

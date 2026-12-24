@@ -287,7 +287,7 @@ pub const Commands = struct {
 var token: oriel.extensions.CancelToken = .{};
 
 fn work() void {
-    var arena_state: std.heap.ArenaAllocator = .init(std.heap.smp_allocator);
+    var arena_state: std.heap.ArenaAllocator = .init(oriel.gpa);
     defer arena_state.deinit();
     const reply = vision.call(arena_state.allocator(), "index", "{}", .{ .cancel = &token, .timeout_ms = 10 * 60 * 1000 }) catch |err| {
         std.log.info("index: {s}", .{@errorName(err)}); // error.Cancelled after token.cancel()

@@ -10,6 +10,7 @@
 //! answers that arrive after its window closed find nothing).
 
 const std = @import("std");
+const heap = @import("../core/heap.zig");
 const apple = @import("../platform/apple/apple.zig");
 const engine_mod = @import("engine.zig");
 const tree_mod = @import("tree.zig");
@@ -142,7 +143,7 @@ const Field = struct {
 };
 
 /// Live surfaces by token, and which surface and node a view or control
-/// belongs to. Process-wide: grown with smp_allocator, never a surface's.
+/// belongs to. Process-wide: grown with `heap.gpa`, never a surface's.
 var surfaces: std.AutoHashMapUnmanaged(u64, *Surface) = .empty;
 var by_view: std.AutoHashMapUnmanaged(usize, *Surface) = .empty;
 const Owner = struct { token: u64, node: i64 };
@@ -370,9 +371,9 @@ pub fn create(gpa: std.mem.Allocator, assets: []const engine_mod.Asset, platform
         apple.class("NSNotificationCenter").msgSend(Object, "defaultCenter", .{}).msgSend(void, "addObserver:selector:name:object:", .{ view, apple.objc.sel("nuiSystemColorsChanged:").value, name, apple.nil });
     }
     registerDragTypes(view);
-    try surfaces.put(std.heap.smp_allocator, s.token, s);
+    try surfaces.put(heap.gpa, s.token, s);
     errdefer _ = surfaces.remove(s.token);
-    try by_view.put(std.heap.smp_allocator, key(view.value), s);
+    try by_view.put(heap.gpa, key(view.value), s);
     errdefer _ = by_view.remove(key(view.value));
     s.dark = isDark(view);
     const extras = withPlatformExtras(gpa, platform_json);
@@ -544,7 +545,7 @@ fn invoke(ctx: *anyopaque, _: *Engine, call_id: u32, cmd: []const u8, args_json:
 /// button) still get through between them.
 fn requestFrame(ctx: *anyopaque) void {
     const s = surfaceOf(ctx);
-    const t = std.heap.smp_allocator.create(u64) catch return s.engine.frame();
+    const t = heap.gpa.create(u64) catch return s.engine.frame();
     t.* = s.token;
     const ms: u32 = @intCast(std.math.clamp(s.render_us * 2 / 1000, 16, 100));
     apple.afterMain(ms, t, onFrame);
@@ -559,7 +560,7 @@ fn nowUs() u64 {
 fn onFrame(p: ?*anyopaque) callconv(.c) void {
     const t: *u64 = @ptrCast(@alignCast(p.?));
     const token = t.*;
-    std.heap.smp_allocator.destroy(t);
+    heap.gpa.destroy(t);
     const s = surfaces.get(token) orelse return;
     const pool = apple.objc.AutoreleasePool.init();
     defer pool.deinit();
@@ -731,7 +732,7 @@ const TimerData = struct { token: u64, id: u32 };
 
 fn addTimer(ctx: *anyopaque, _: *Engine, timer_id: u32, ms: u32) void {
     const s = surfaceOf(ctx);
-    const d = std.heap.smp_allocator.create(TimerData) catch return;
+    const d = heap.gpa.create(TimerData) catch return;
     d.* = .{ .token = s.token, .id = timer_id };
     s.timer_dues.append(s.gpa, .{ .id = timer_id, .due = CFAbsoluteTimeGetCurrent() + @as(f64, @floatFromInt(ms)) / 1000 }) catch {};
     apple.afterMain(ms, d, onTimer);
@@ -741,7 +742,7 @@ fn onTimer(p: ?*anyopaque) callconv(.c) void {
     const d: *TimerData = @ptrCast(@alignCast(p.?));
     const token = d.token;
     const timer_id = d.id;
-    std.heap.smp_allocator.destroy(d);
+    heap.gpa.destroy(d);
     const s = surfaces.get(token) orelse return; // the window is gone
     for (s.timer_dues.items, 0..) |t, i| if (t.id == timer_id) {
         _ = s.timer_dues.swapRemove(i);
@@ -808,7 +809,7 @@ fn laidOut(ctx: *anyopaque) void {
     }
     s.view.msgSend(void, "setNeedsDisplay:", .{apple.boolean(true)});
     if (std.c.getenv("ORIEL_NUI_SNAPSHOT") != null and !s.snapshot_queued) {
-        const t = std.heap.smp_allocator.create(u64) catch return;
+        const t = heap.gpa.create(u64) catch return;
         s.snapshot_queued = true;
         t.* = s.token;
         apple.afterMain(400, t, snapshot);
@@ -820,7 +821,7 @@ fn laidOut(ctx: *anyopaque) void {
 fn snapshot(p: ?*anyopaque) callconv(.c) void {
     const t: *u64 = @ptrCast(@alignCast(p.?));
     const token = t.*;
-    std.heap.smp_allocator.destroy(t);
+    heap.gpa.destroy(t);
     const s = surfaces.get(token) orelse return;
     s.snapshot_queued = false;
     const dir = std.c.getenv("ORIEL_NUI_SNAPSHOT") orelse return;
@@ -1389,8 +1390,8 @@ fn makeField(s: *Surface, n: *Node) ?Field {
     holder.msgSend(void, "addSubview:", .{f.outer});
     f.outer.release(); // the holder keeps it
     f.holder = holder;
-    by_control.put(std.heap.smp_allocator, key(f.outer.value), .{ .token = s.token, .node = n.id }) catch {};
-    by_control.put(std.heap.smp_allocator, key(f.inner.value), .{ .token = s.token, .node = n.id }) catch {};
+    by_control.put(heap.gpa, key(f.outer.value), .{ .token = s.token, .node = n.id }) catch {};
+    by_control.put(heap.gpa, key(f.inner.value), .{ .token = s.token, .node = n.id }) catch {};
     s.view.msgSend(void, "addSubview:", .{holder});
     return f;
 }
@@ -1514,7 +1515,7 @@ fn askEdit(control: id, tv: id, repl_id: id, textarea: bool) bool {
     pending_control = control;
     pending_data.clearRetainingCapacity();
     pending_has_data = kind.data;
-    if (kind.data) pending_data.appendSlice(std.heap.smp_allocator, repl) catch {
+    if (kind.data) pending_data.appendSlice(heap.gpa, repl) catch {
         pending_has_data = false;
     };
     return true;
@@ -1670,7 +1671,7 @@ var field_editor_subclasses: std.AutoHashMapUnmanaged(usize, apple.objc.Class) =
 fn fieldEditorClass(cls: apple.objc.Class, name: [:0]const u8) ?apple.objc.Class {
     const k = @intFromPtr(cls.value);
     if (field_editor_subclasses.get(k)) |sub| return sub;
-    const gpa = std.heap.smp_allocator;
+    const gpa = heap.gpa;
     const sub_name = std.fmt.allocPrintSentinel(gpa, "OrielNuiFieldEditor_{s}", .{name}, 0) catch return null;
     // (The runtime keeps the name for the class's life.)
     const sub = apple.objc.allocateClassPair(cls, sub_name) orelse {
@@ -1720,7 +1721,7 @@ fn focusChangedNear(control: id) void {
 
 fn queueFocusCheck(s: *Surface) void {
     if (s.focus_check_queued) return;
-    const t = std.heap.smp_allocator.create(u64) catch return;
+    const t = heap.gpa.create(u64) catch return;
     t.* = s.token;
     s.focus_check_queued = true;
     apple.afterMain(0, t, onFocusCheck);
@@ -1729,7 +1730,7 @@ fn queueFocusCheck(s: *Surface) void {
 fn onFocusCheck(p: ?*anyopaque) callconv(.c) void {
     const t: *u64 = @ptrCast(@alignCast(p.?));
     const token = t.*;
-    std.heap.smp_allocator.destroy(t);
+    heap.gpa.destroy(t);
     const s = surfaces.get(token) orelse return;
     s.focus_check_queued = false;
     // The field node whose control has the keyboard, if any.
@@ -1866,8 +1867,8 @@ fn bezelFor(h: f32) struct { style: c_ulong, size: c_ulong } {
 fn buttonLook(n: *const Node, f: *Field) void {
     const b = f.inner;
     const bz = bezelFor(n.frame.h);
-    const text = draw.buttonLabel(std.heap.smp_allocator, n) orelse return;
-    defer std.heap.smp_allocator.free(text);
+    const text = draw.buttonLabel(heap.gpa, n) orelse return;
+    defer heap.gpa.free(text);
     // Set again only when something it shows changed (a sync per layout).
     var h = std.hash.Wyhash.init(0);
     h.update(text);
@@ -2102,7 +2103,7 @@ fn openDatePicker(field: id) void {
 /// the field delegate.
 fn makeDatePopover(s: *Surface, nid: i64, f: *Field) bool {
     // Both controls' owners are registered without allocating, below.
-    date_controls.ensureUnusedCapacity(std.heap.smp_allocator, 2) catch return false;
+    date_controls.ensureUnusedCapacity(heap.gpa, 2) catch return false;
     const zero: NSRect = .{ .origin = .{ .x = 0, .y = 0 }, .size = .{ .width = 10, .height = 10 } };
     const picker = apple.class("NSDatePicker").msgSend(Object, "alloc", .{}).msgSend(Object, "initWithFrame:", .{zero});
     if (picker.value == null) return false;
@@ -2514,7 +2515,7 @@ fn flash(s: *Surface, n: *Node) void {
     n.flashed_at = now;
     s.flash_until = now + draw.indicator.hold_ms + draw.indicator.fade_ms;
     if (s.flash_queued) return;
-    const t = std.heap.smp_allocator.create(u64) catch return;
+    const t = heap.gpa.create(u64) catch return;
     t.* = s.token;
     s.flash_queued = true;
     apple.afterMain(16, t, onFlash);
@@ -2523,12 +2524,12 @@ fn flash(s: *Surface, n: *Node) void {
 fn onFlash(p: ?*anyopaque) callconv(.c) void {
     const t: *u64 = @ptrCast(@alignCast(p.?));
     const s = surfaces.get(t.*) orelse {
-        std.heap.smp_allocator.destroy(t);
+        heap.gpa.destroy(t);
         return; // the window is gone
     };
     s.view.msgSend(void, "setNeedsDisplay:", .{apple.boolean(true)});
     if (draw.nowMs() < s.flash_until + 16) return apple.afterMain(16, t, onFlash);
-    std.heap.smp_allocator.destroy(t);
+    heap.gpa.destroy(t);
     s.flash_queued = false;
 }
 
@@ -2536,7 +2537,7 @@ fn queueTrim(s: *Surface) void {
     const count = s.engine.tree.nodes.count();
     defer s.node_count = count;
     if (s.node_count <= count + 1000 or s.trim_queued) return;
-    const t = std.heap.smp_allocator.create(u64) catch return;
+    const t = heap.gpa.create(u64) catch return;
     t.* = s.token;
     s.trim_queued = true;
     apple.afterMain(2000, t, onTrim);
@@ -2545,7 +2546,7 @@ fn queueTrim(s: *Surface) void {
 fn onTrim(p: ?*anyopaque) callconv(.c) void {
     const t: *u64 = @ptrCast(@alignCast(p.?));
     const token = t.*;
-    std.heap.smp_allocator.destroy(t);
+    heap.gpa.destroy(t);
     const s = surfaces.get(token) orelse return; // the window is gone
     s.trim_queued = false;
     const freed = s.engine.tree.trimPools();
@@ -3125,7 +3126,7 @@ fn axElement(s: *Surface, nid: i64, text: bool) ?Object {
         e.release();
         return null;
     };
-    ax_refs.put(std.heap.smp_allocator, key(e.value), .{ .token = s.token, .id = nid, .text = text }) catch {};
+    ax_refs.put(heap.gpa, key(e.value), .{ .token = s.token, .id = nid, .text = text }) catch {};
     return e;
 }
 
@@ -3273,7 +3274,7 @@ fn axSubrole(self: id, _: SEL) callconv(.c) id {
 /// A text node's text (its runs').
 fn nodeText(n: *const Node, buf: *std.ArrayListUnmanaged(u8)) void {
     const runs = n.props.runs orelse return;
-    for (runs) |r| buf.appendSlice(std.heap.smp_allocator, r.t) catch return;
+    for (runs) |r| buf.appendSlice(heap.gpa, r.t) catch return;
 }
 
 fn axLabel(self: id, _: SEL) callconv(.c) id {
@@ -3294,7 +3295,7 @@ fn axValue(self: id, _: SEL) callconv(.c) id {
     if (a.ref.text) {
         const n = a.node orelse return null;
         var buf: std.ArrayListUnmanaged(u8) = .empty;
-        defer buf.deinit(std.heap.smp_allocator);
+        defer buf.deinit(heap.gpa);
         nodeText(n, &buf);
         return nsAuto(buf.items);
     }

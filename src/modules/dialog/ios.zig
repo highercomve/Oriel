@@ -18,6 +18,7 @@
 //! thread). On the main thread they return error.MainThread.
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const apple = @import("../../platform/apple/apple.zig");
 const ShellMod = @import("../../platform/ios/Shell.zig");
 const window = @import("../../platform/ios/window.zig");
@@ -40,7 +41,7 @@ var busy: std.atomic.Value(bool) = .init(false);
 var result_mutex: std.c.pthread_mutex_t = .{};
 var result_cond: std.c.pthread_cond_t = .{};
 var result_ready = false;
-/// The picked URL's path (smp_allocator), or null when cancelled.
+/// The picked URL's path (`heap.gpa`), or null when cancelled.
 var result: ?[]u8 = null;
 
 var delegate: Object = apple.nil; // main thread; lives for the process
@@ -49,7 +50,7 @@ var picker: Object = apple.nil; // the picker on screen (+1)
 var picking: Kind = .open;
 
 fn finish(path: ?[]const u8) void {
-    const copy: ?[]u8 = if (path) |p| std.heap.smp_allocator.dupe(u8, p) catch null else null;
+    const copy: ?[]u8 = if (path) |p| heap.gpa.dupe(u8, p) catch null else null;
     if (picker.value != null) {
         picker.release();
         picker = apple.nil;
@@ -130,7 +131,7 @@ fn pick(kind: Kind) !?[]u8 {
 pub fn openFile(gpa: std.mem.Allocator, options: OpenOptions) !?[]u8 {
     _ = options;
     const path = try pick(.open) orelse return null;
-    defer std.heap.smp_allocator.free(path);
+    defer heap.gpa.free(path);
     return try gpa.dupe(u8, path);
 }
 
@@ -138,7 +139,7 @@ pub fn openFile(gpa: std.mem.Allocator, options: OpenOptions) !?[]u8 {
 /// cancelled. See the file comment for the name.
 pub fn saveFile(gpa: std.mem.Allocator, options: SaveOptions) !?[]u8 {
     const folder = try pick(.save) orelse return null;
-    defer std.heap.smp_allocator.free(folder);
+    defer heap.gpa.free(folder);
     return try std.fs.path.join(gpa, &.{ folder, saveName(options.title) });
 }
 
@@ -158,7 +159,7 @@ fn bookmarkId(url: Object) ?[]const u8 {
     return apple.utf8(data.msgSend(Object, "base64EncodedStringWithOptions:", .{@as(c_ulong, 0)}));
 }
 
-/// Fresh bookmarks for stale ids, this run: id -> base64 (smp_allocator).
+/// Fresh bookmarks for stale ids, this run: id -> base64 (`heap.gpa`).
 var fresh: std.StringHashMapUnmanaged([]u8) = .empty;
 var fresh_mutex: std.c.pthread_mutex_t = .{};
 
@@ -184,7 +185,7 @@ fn resolve(id: []const u8) error{FolderUnavailable}!Object {
 /// A stale bookmark resolved: keep a new one for `id` for this run.
 fn refresh(id: []const u8, url: Object) void {
     const new = bookmarkId(url) orelse return;
-    const gpa = std.heap.smp_allocator;
+    const gpa = heap.gpa;
     const val = gpa.dupe(u8, new) catch return;
     _ = std.c.pthread_mutex_lock(&fresh_mutex);
     defer _ = std.c.pthread_mutex_unlock(&fresh_mutex);
@@ -217,7 +218,7 @@ fn displayName(url: Object) ?[]const u8 {
 pub fn openFolder(gpa: std.mem.Allocator, options: FolderOptions) !?Folder {
     _ = options; // the Files picker has no title
     const id = try pick(.folder) orelse return null;
-    defer std.heap.smp_allocator.free(id);
+    defer heap.gpa.free(id);
     const pool = apple.objc.AutoreleasePool.init();
     defer pool.deinit();
     const url = try resolve(id);
@@ -276,8 +277,8 @@ pub fn forgetFolder(id: []const u8) void {
     _ = std.c.pthread_mutex_lock(&fresh_mutex);
     defer _ = std.c.pthread_mutex_unlock(&fresh_mutex);
     if (fresh.fetchRemove(id)) |kv| {
-        std.heap.smp_allocator.free(kv.key);
-        std.heap.smp_allocator.free(kv.value);
+        heap.gpa.free(kv.key);
+        heap.gpa.free(kv.value);
     }
 }
 

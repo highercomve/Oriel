@@ -139,7 +139,9 @@ fn fwdTokens(ctx: *anyopaque, v: *const JsVal, sink: *anyopaque, add: *const fn 
     return h.tokens(h.ctx, v, &ts, tokenAdd);
 }
 
-const gpa = std.heap.c_allocator;
+/// The same heap as `core/heap.zig`'s `tree`. This file is also built outside
+/// the oriel module (zig build dom-test), so it can't import that one.
+const gpa = if (@import("build_options").checked_heap) @import("zigward").Ward(.{}).allocator else std.heap.c_allocator;
 
 pub const code_ok: c_int = 0;
 pub const code_oom: c_int = -1;

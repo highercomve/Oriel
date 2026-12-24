@@ -8,6 +8,7 @@
 //! by the same names: tree, backend, booted, in_call, frame_pending,
 //! relaid, frame_hooks.
 const std = @import("std");
+const heap = @import("../core/heap.zig");
 const tree_mod = @import("tree.zig");
 const interaction = @import("interaction.zig");
 const Node = tree_mod.Node;
@@ -26,7 +27,7 @@ pub fn Registry(comptime Engine: type) type {
             return @as(u64, next_serial.fetchAdd(1, .monotonic)) + 1;
         }
         pub fn add(e: *Engine) !void {
-            try live.put(std.heap.smp_allocator, e.serial, e);
+            try live.put(heap.gpa, e.serial, e);
         }
         pub fn remove(serial: u64) void {
             _ = live.remove(serial);

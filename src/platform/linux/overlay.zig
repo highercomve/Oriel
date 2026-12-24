@@ -17,6 +17,7 @@
 //! pointer here by shifting its placement (its margins).
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const gtk = @import("gtk");
 const glib = @import("glib");
 const build_options = @import("build_options");
@@ -262,7 +263,7 @@ pub fn setup(window: *gtk.Window, view: ?*webkit.WebView, options: App.WindowOpt
     const wants_overlay = options.always_on_top or options.skip_taskbar or options.placement != null;
     if (!wants_overlay) return;
 
-    states.append(std.heap.smp_allocator, .{
+    states.append(heap.gpa, .{
         .window = window,
         .always_on_top = options.always_on_top,
         .skip_taskbar = options.skip_taskbar,

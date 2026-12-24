@@ -7,6 +7,7 @@
 //! (`isolation.servePage`, a key minted for the requesting webview).
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const apple = @import("apple.zig");
 const Object = apple.Object;
 const security = @import("../../core/security.zig");
@@ -49,7 +50,7 @@ pub fn Scheme(comptime config: App.Config, comptime local: security.Local, compt
             const path = apple.utf8(url.msgSend(Object, "path", .{})) orelse "";
             if (internal.findAsset(config.app.assets, path, config.spa_fallback)) |asset| {
                 // The page's own inline scripts (and styles) are allowed by hash.
-                const gpa = std.heap.smp_allocator;
+                const gpa = heap.gpa;
                 const page_csp: ?[:0]u8 = if (csp_z) |c| csp_mod.withHashes(gpa, c, asset.script_hashes, asset.style_hashes) catch null else null;
                 defer if (page_csp) |p| gpa.free(p);
                 respondWith(task, url, 200, asset.mime, asset.data, if (page_csp) |p| p else csp_z, null);
@@ -63,7 +64,7 @@ pub fn Scheme(comptime config: App.Config, comptime local: security.Local, compt
         fn serveIsolation(task: Object, url: Object, view: usize) void {
             const path = apple.utf8(url.msgSend(Object, "path", .{})) orelse "";
             if (!isolation.isPagePath(path)) return respondWith(task, url, 404, "text/plain", "Not Found", null, &.{});
-            const gpa = std.heap.smp_allocator;
+            const gpa = heap.gpa;
             const page = (isolation.servePage(gpa, config.app.isolation, local, view) catch null) orelse return failTask(task);
             defer {
                 std.crypto.secureZero(u8, page);

@@ -9,6 +9,7 @@
 //! FSEvents batches events for `latency` (50 ms) before delivering them.
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const oriel = @import("../../oriel.zig");
 pub const common = @import("common.zig");
 
@@ -16,7 +17,7 @@ pub const buffer_align = common.buffer_align;
 pub const Event = common.Event;
 
 const c = std.c;
-const gpa = std.heap.smp_allocator;
+const gpa = heap.gpa;
 
 // --- CoreServices / CoreFoundation (C API) ---------------------------------
 

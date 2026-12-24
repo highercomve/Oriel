@@ -8,6 +8,7 @@
 //! file bodies in memory.
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const log = std.log.scoped(.oriel);
 const win32 = @import("../../platform/windows/win32.zig");
 const webview2 = @import("../../platform/windows/webview2.zig");
@@ -84,7 +85,7 @@ pub const FileWindowStream = struct {
     };
 
     pub fn create(file_handle: win32.HANDLE, start: u64, length: u64) !*FileWindowStream {
-        const self = try std.heap.smp_allocator.create(FileWindowStream);
+        const self = try heap.gpa.create(FileWindowStream);
         self.* = .{
             .stream = .{ .lpVtbl = &vtable },
             .ref_count = std.atomic.Value(u32).init(1),
@@ -134,7 +135,7 @@ pub const FileWindowStream = struct {
             if (self.handle != win32.INVALID_HANDLE_VALUE) {
                 _ = win32.CloseHandle(self.handle);
             }
-            std.heap.smp_allocator.destroy(self);
+            heap.gpa.destroy(self);
             return 0;
         }
         return prev - 1;
@@ -260,7 +261,7 @@ pub fn handle(
     req: *webview2.ICoreWebView2WebResourceRequest,
     rel_path: []const u8,
 ) bool {
-    const gpa = std.heap.smp_allocator;
+    const gpa = heap.gpa;
     const root = root_handle orelse {
         finishWithError(env, args, 404, "Not Found");
         return true;
@@ -337,7 +338,7 @@ fn serveRange(
     mime: []const u8,
     is_partial: bool,
 ) void {
-    const gpa = std.heap.smp_allocator;
+    const gpa = heap.gpa;
 
     const length: u64 = if (file_size == 0 or start > end) 0 else end - start + 1;
 
@@ -423,7 +424,7 @@ fn finishWithError(
     status: c_int,
     reason: []const u8,
 ) void {
-    const gpa = std.heap.smp_allocator;
+    const gpa = heap.gpa;
     const reason_w = std.unicode.utf8ToUtf16LeAllocZ(gpa, reason) catch return;
     defer gpa.free(reason_w);
     const err_hdr_w = std.unicode.utf8ToUtf16LeStringLiteral("Content-Type: text/plain\r\nContent-Length: 0\r\n");
@@ -448,7 +449,7 @@ fn finishWith416(
     file_size: u64,
     mime: []const u8,
 ) void {
-    const gpa = std.heap.smp_allocator;
+    const gpa = heap.gpa;
     const reason_w = std.unicode.utf8ToUtf16LeStringLiteral("Range Not Satisfiable");
     const hdr_str = std.fmt.allocPrint(
         gpa,

@@ -27,12 +27,13 @@
 //! passed on as Windows decoded it.
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const mdns = @import("mdns.zig");
 const win32 = @import("../../platform/windows/win32.zig");
 const ShellMod = @import("../../platform/windows/Shell.zig");
 
 const log = std.log.scoped(.mdns);
-const gpa = std.heap.smp_allocator;
+const gpa = heap.gpa;
 
 // ------------------------------------------------------------- windns.h
 

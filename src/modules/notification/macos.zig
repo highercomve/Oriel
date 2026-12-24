@@ -13,6 +13,7 @@
 //! the bundled app (osascript notifications open Script Editor).
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const apple = @import("../../platform/apple/apple.zig");
 const ShellMod = @import("../../platform/macos/Shell.zig");
 const oriel = @import("../../oriel.zig");
@@ -129,7 +130,7 @@ extern "c" fn dispatch_get_global_queue(identifier: isize, flags: usize) ?*anyop
 extern "c" fn dispatch_async_f(queue: *anyopaque, ctx: ?*anyopaque, work: apple.DispatchFn) void;
 
 fn notifyViaOsascript(options: NotificationOptions) !void {
-    const gpa = std.heap.smp_allocator;
+    const gpa = heap.gpa;
     const title = try gpa.dupeZ(u8, options.title);
     defer gpa.free(title);
     const body = try gpa.dupeZ(u8, options.body orelse "");

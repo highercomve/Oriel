@@ -10,6 +10,7 @@
 //! UIKit is main-thread only: operations from other threads are forwarded.
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const apple = @import("../apple/apple.zig");
 const Object = apple.Object;
 const ShellMod = @import("Shell.zig");
@@ -153,10 +154,10 @@ fn perform(handle: WindowHandle, op: Op) void {
         }
         fn discard(self: *@This()) void {
             freeOp(self.op);
-            std.heap.smp_allocator.destroy(self);
+            heap.gpa.destroy(self);
         }
     };
-    const task = std.heap.smp_allocator.create(Task) catch {
+    const task = heap.gpa.create(Task) catch {
         freeOp(op);
         return;
     };
@@ -166,7 +167,7 @@ fn perform(handle: WindowHandle, op: Op) void {
 
 fn freeOp(op: Op) void {
     switch (op) {
-        .title => |t| std.heap.smp_allocator.free(t),
+        .title => |t| heap.gpa.free(t),
         else => {},
     }
 }
@@ -272,20 +273,20 @@ pub fn postCloseWindow(handle: WindowHandle) void {
     const Task = struct {
         fn run(ctx: ?*anyopaque) void {
             const h: *WindowHandle = @ptrCast(@alignCast(ctx.?));
-            defer std.heap.smp_allocator.destroy(h);
+            defer heap.gpa.destroy(h);
             if (internal.getWindowByHandle(h.*)) |w| closeNow(w);
         }
         fn cleanup(ctx: ?*anyopaque) void {
-            std.heap.smp_allocator.destroy(@as(*WindowHandle, @ptrCast(@alignCast(ctx.?))));
+            heap.gpa.destroy(@as(*WindowHandle, @ptrCast(@alignCast(ctx.?))));
         }
     };
-    const copy = std.heap.smp_allocator.create(WindowHandle) catch return;
+    const copy = heap.gpa.create(WindowHandle) catch return;
     copy.* = handle;
     ShellMod.dispatchWithCleanup(&Task.run, copy, &Task.cleanup);
 }
 
 pub fn setWindowTitle(handle: WindowHandle, title: [:0]const u8) void {
-    const copy = std.heap.smp_allocator.dupeZ(u8, title) catch return;
+    const copy = heap.gpa.dupeZ(u8, title) catch return;
     perform(handle, .{ .title = copy });
 }
 
@@ -372,7 +373,7 @@ pub fn openExternal(uri: [*:0]const u8) void {
     const S = struct {
         fn open(ctx: ?*anyopaque) void {
             const s: [*:0]u8 = @ptrCast(ctx.?);
-            defer std.heap.smp_allocator.free(std.mem.span(s));
+            defer heap.gpa.free(std.mem.span(s));
             const url = apple.nsUrl(std.mem.span(s));
             if (url.value == null) {
                 log.err("could not open {s}: invalid URL", .{s});
@@ -383,10 +384,10 @@ pub fn openExternal(uri: [*:0]const u8) void {
         }
         fn drop(ctx: ?*anyopaque) void {
             const s: [*:0]u8 = @ptrCast(ctx.?);
-            std.heap.smp_allocator.free(std.mem.span(s));
+            heap.gpa.free(std.mem.span(s));
         }
     };
-    const copy = std.heap.smp_allocator.dupeZ(u8, std.mem.span(uri)) catch return;
+    const copy = heap.gpa.dupeZ(u8, std.mem.span(uri)) catch return;
     if (apple.isMainThread()) return S.open(copy.ptr);
     ShellMod.dispatchWithCleanup(&S.open, copy.ptr, &S.drop);
 }
@@ -513,7 +514,7 @@ pub fn closeNow(win: *App.Window) void {
 }
 
 fn freeWindow(win: *App.Window) void {
-    const gpa = std.heap.smp_allocator;
+    const gpa = heap.gpa;
     gpa.free(win.label);
     gpa.free(win.options.title);
     if (win.options.url) |u| gpa.free(u);
@@ -568,7 +569,7 @@ fn addCloseButton(container: Object, serial: u64) void {
     const trailing = button.msgSend(Object, "trailingAnchor", .{}).msgSend(Object, "constraintEqualToAnchor:constant:", .{ guide.msgSend(Object, "trailingAnchor", .{}), @as(f64, -12) });
     top.msgSend(void, "setActive:", .{apple.boolean(true)});
     trailing.msgSend(void, "setActive:", .{apple.boolean(true)});
-    close_buttons.put(std.heap.smp_allocator, serial, button.value) catch {};
+    close_buttons.put(heap.gpa, serial, button.value) catch {};
 }
 
 fn closeTapped(_: apple.id, _: apple.c.SEL, sender: apple.id) callconv(.c) void {
@@ -653,7 +654,7 @@ pub fn WindowCreator(
             if (!apple.isMainThread()) return error.NotMainThread;
             const pool = apple.objc.AutoreleasePool.init();
             defer pool.deinit();
-            const gpa = std.heap.smp_allocator;
+            const gpa = heap.gpa;
             if (comptime build_opts.native_ui) return createNativeWindow(options, win_inst);
 
             const wk_config = apple.new(apple.class("WKWebViewConfiguration"));
@@ -723,7 +724,7 @@ pub fn WindowCreator(
         /// (QuickJS, Yoga, CoreGraphics/CoreText and UIKit fields), no WebKit.
         /// The page sits in the safe area, as a web view does.
         fn createNativeWindow(options: App.WindowOptions, win_inst: *App.Window) anyerror!WindowHandle {
-            const gpa = std.heap.smp_allocator;
+            const gpa = heap.gpa;
             const screen = apple.class("UIScreen").msgSend(Object, "mainScreen", .{}).msgSend(apple.CGRect, "bounds", .{});
             const surface = try native.create(
                 gpa,

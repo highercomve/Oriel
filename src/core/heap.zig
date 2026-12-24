@@ -1,13 +1,26 @@
 //! The allocator Oriel's own code uses for its internal state (window
-//! registry, IPC and task queues, JNI strings), apart from the app's `gpa`.
+//! registry, IPC and task queues, JNI strings), and what an app should use
+//! too, as `oriel.gpa`: the process then has one Zig heap.
 //!
-//! Desktop: `smp_allocator`. Android: bionic's malloc (`c_allocator`), the
-//! process heap that the app's `gpa` (`std.process.Init`), ART, WebView and
-//! the NDK already use. A second heap would hold its own slabs and
-//! per-thread caches, which it never gives back, while bionic's allocator
-//! returns freed pages when Android trims memory.
+//! Desktop and iOS: zigward. It finds double frees, frees with a wrong
+//! pointer or length, writes past the end and most writes after free, and
+//! panics with the address of the call that noticed. `-Dchecked_heap=false`:
+//! `smp_allocator`.
+//!
+//! Android: bionic's malloc (`c_allocator`), the process heap that the app's
+//! `gpa` (`std.process.Init`), ART, WebView and the NDK already use. It
+//! checks frees as well, and returns freed pages when Android trims memory; a
+//! second heap would keep its own. `-Dchecked_heap` picks zigward there too.
 
 const std = @import("std");
 const target = @import("target.zig");
+const checked = @import("build_options").checked_heap;
 
-pub const gpa: std.mem.Allocator = if (target.is_android) std.heap.c_allocator else std.heap.smp_allocator;
+pub const gpa: std.mem.Allocator = if (checked)
+    @import("zigward").Ward(.{}).allocator
+else if (target.is_android) std.heap.c_allocator else std.heap.smp_allocator;
+
+/// For the native renderer's tree and text on Linux. malloc gives freed
+/// memory back to the system (Surface trims after big removals), and so does
+/// zigward; `smp_allocator` keeps every page it ever had.
+pub const tree: std.mem.Allocator = if (checked) gpa else std.heap.c_allocator;

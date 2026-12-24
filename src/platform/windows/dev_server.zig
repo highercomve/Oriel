@@ -14,6 +14,7 @@
 //! a `.cmd`/`.bat` for cmd.exe itself: config values can't inject commands.
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const win32 = @import("win32.zig");
 
 const log = std.log.scoped(.oriel);
@@ -203,7 +204,7 @@ pub fn startDevServer(io: std.Io, dev: anytype) ?DevServer {
         // Node installed but not on PATH (e.g. by `oriel setup node`): run
         // the command from its directory, with that directory on the child's PATH.
         if (first_err == error.FileNotFound) retry: {
-            const gpa = std.heap.smp_allocator;
+            const gpa = heap.gpa;
             const node_dir = findNodeDir(io, gpa) orelse break :retry;
             defer gpa.free(node_dir);
             const exe = resolveIn(io, gpa, node_dir, command[0]) orelse break :retry;

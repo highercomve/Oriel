@@ -23,6 +23,10 @@ comptime {
 }
 
 pub const App = @import("core/App.zig");
+/// The process's general-purpose allocator, the one Oriel uses itself; use it
+/// for what the app allocates too. Except on Android it finds double frees,
+/// overflows and writes after free (docs/development.md, `checked_heap`).
+pub const gpa = @import("core/heap.zig").gpa;
 pub const ipc = @import("core/ipc.zig");
 pub const security = @import("core/security.zig");
 pub const isolation = @import("core/isolation.zig");
@@ -233,11 +237,11 @@ pub fn main(init: std.process.Init, comptime api: App.Api, comptime config: App.
 
 /// Write the TypeScript bindings for `api` to `path`, leaving the file
 /// untouched when nothing changed (so dev servers don't reload needlessly).
-pub fn writeTypes(write_io: std.Io, gpa: std.mem.Allocator, comptime api: App.Api, path: []const u8) !void {
+pub fn writeTypes(write_io: std.Io, allocator: std.mem.Allocator, comptime api: App.Api, path: []const u8) !void {
     const source = comptime ipc.typescript(api.commands, api.events);
     const cwd = std.Io.Dir.cwd();
-    if (cwd.readFileAlloc(write_io, path, gpa, .limited(1 << 20))) |existing| {
-        defer gpa.free(existing);
+    if (cwd.readFileAlloc(write_io, path, allocator, .limited(1 << 20))) |existing| {
+        defer allocator.free(existing);
         if (std.mem.eql(u8, existing, source)) return;
     } else |_| {}
     if (std.fs.path.dirname(path)) |dir| try cwd.createDirPath(write_io, dir);
@@ -264,7 +268,7 @@ pub const CheckContext = struct {
 };
 
 /// Run the smoke check of every enabled module and plugin.
-pub fn checkAll(gpa: std.mem.Allocator, ctx: CheckContext) ![]Check {
+pub fn checkAll(allocator: std.mem.Allocator, ctx: CheckContext) ![]Check {
     var checks: std.ArrayList(Check) = .empty;
     const Entry = struct { name: []const u8, enabled: bool };
     const entries = [_]Entry{
@@ -290,19 +294,19 @@ pub fn checkAll(gpa: std.mem.Allocator, ctx: CheckContext) ![]Check {
         .{ .name = "whisper", .enabled = options.whisper },
         .{ .name = "audio_capture", .enabled = options.audio_capture },
     };
-    try checks.append(gpa, permissions.check(gpa) catch |err| .{ .module = "permissions", .ok = false, .detail = @errorName(err) });
+    try checks.append(allocator, permissions.check(allocator) catch |err| .{ .module = "permissions", .ok = false, .detail = @errorName(err) });
     inline for (entries) |e| {
         if (e.enabled) {
             const module = @field(@This(), e.name);
-            const check_res: Check = module.check(gpa, ctx) catch |err| .{
+            const check_res: Check = module.check(allocator, ctx) catch |err| .{
                 .module = e.name,
                 .ok = false,
                 .detail = @errorName(err),
             };
-            try checks.append(gpa, check_res);
+            try checks.append(allocator, check_res);
         }
     }
-    return checks.toOwnedSlice(gpa);
+    return checks.toOwnedSlice(allocator);
 }
 
 test "an unavailable module's stand-in has exactly the module's pub decls" {

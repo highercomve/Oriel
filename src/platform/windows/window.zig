@@ -4,6 +4,7 @@
 //! (size, fullscreen, maximized, title), navigation policy decisions, and close requests.
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const win32 = @import("win32.zig");
 const webview2 = @import("webview2.zig");
 const scheme_mod = @import("scheme.zig");
@@ -179,7 +180,7 @@ pub fn destroyWindow(handle: WindowHandle) void {
 }
 
 pub fn setWindowTitle(handle: WindowHandle, title: [:0]const u8) void {
-    const gpa = std.heap.smp_allocator;
+    const gpa = heap.gpa;
     const title_w = std.unicode.utf8ToUtf16LeAllocZ(gpa, title) catch return;
     defer gpa.free(title_w);
     _ = win32.SetWindowTextW(handle.hwnd, title_w.ptr);
@@ -319,7 +320,7 @@ pub fn getWindowSize(handle: WindowHandle) WindowSize {
 }
 
 pub fn openExternal(uri: [*:0]const u8) void {
-    const gpa = std.heap.smp_allocator;
+    const gpa = heap.gpa;
     const uri_slice = std.mem.span(uri);
     const uri_w = std.unicode.utf8ToUtf16LeAllocZ(gpa, uri_slice) catch return;
     defer gpa.free(uri_w);
@@ -362,7 +363,7 @@ const NavigateWhenReady = struct {
     const vtable: Handler.VTable = .{ .QueryInterface = &qi, .AddRef = &addRef, .Release = &release, .Invoke = &invoke };
 
     fn create(view: *webview2.ICoreWebView2, uri_w: []const u16) !*NavigateWhenReady {
-        const gpa = std.heap.smp_allocator;
+        const gpa = heap.gpa;
         const self = try gpa.create(NavigateWhenReady);
         errdefer gpa.destroy(self);
         self.* = .{ .view = view, .uri_w = try gpa.dupeZ(u16, uri_w) };
@@ -393,8 +394,8 @@ const NavigateWhenReady = struct {
         const left = self.refs.fetchSub(1, .acq_rel) - 1;
         if (left == 0) {
             self.view.release();
-            std.heap.smp_allocator.free(self.uri_w);
-            std.heap.smp_allocator.destroy(self);
+            heap.gpa.free(self.uri_w);
+            heap.gpa.destroy(self);
         }
         return left;
     }
@@ -591,11 +592,11 @@ pub fn WindowCreator(
                     }
 
                     const slen = std.mem.indexOfScalar(u16, std.mem.span(uri_w.?), 0) orelse std.mem.span(uri_w.?).len;
-                    const uri_u8 = std.unicode.utf16LeToUtf8Alloc(std.heap.smp_allocator, uri_w.?[0..slen]) catch {
+                    const uri_u8 = std.unicode.utf16LeToUtf8Alloc(heap.gpa, uri_w.?[0..slen]) catch {
                         _ = a.lpVtbl.put_Cancel(a, win32.TRUE);
                         return win32.S_OK;
                     };
-                    defer std.heap.smp_allocator.free(uri_u8);
+                    defer heap.gpa.free(uri_u8);
 
                     // The bridge's isolation frame (iframes only; a top-level
                     // navigation to it stays blocked).
@@ -614,8 +615,8 @@ pub fn WindowCreator(
                         .allow => if (!n_self.frame) if (sender) |v| bridge_mod.navigationStarted(v),
                         .open_external => {
                             _ = a.lpVtbl.put_Cancel(a, win32.TRUE);
-                            const uri_z = std.heap.smp_allocator.dupeZ(u8, uri_u8) catch return win32.S_OK;
-                            defer std.heap.smp_allocator.free(uri_z);
+                            const uri_z = heap.gpa.dupeZ(u8, uri_u8) catch return win32.S_OK;
+                            defer heap.gpa.free(uri_z);
                             App.openExternal(uri_z);
                         },
                         .block => {
@@ -675,11 +676,11 @@ pub fn WindowCreator(
                 }
                 defer win32.CoTaskMemFree(uri_w);
                 const slen = std.mem.indexOfScalar(u16, std.mem.span(uri_w.?), 0) orelse std.mem.span(uri_w.?).len;
-                const uri_u8 = std.unicode.utf16LeToUtf8Alloc(std.heap.smp_allocator, uri_w.?[0..slen]) catch {
+                const uri_u8 = std.unicode.utf16LeToUtf8Alloc(heap.gpa, uri_w.?[0..slen]) catch {
                     _ = a.lpVtbl.put_State(a, .DENY);
                     return win32.S_OK;
                 };
-                defer std.heap.smp_allocator.free(uri_u8);
+                defer heap.gpa.free(uri_u8);
 
                 const allow = permissions.allowForPage(kind, local, uri_u8);
                 _ = a.lpVtbl.put_State(a, if (allow) .ALLOW else .DENY);
@@ -725,8 +726,8 @@ pub fn WindowCreator(
                     if (a.lpVtbl.get_Uri(a, @ptrCast(&uri_w)) >= 0 and uri_w != null) {
                         defer win32.CoTaskMemFree(uri_w);
                         const slen = std.mem.indexOfScalar(u16, std.mem.span(uri_w.?), 0) orelse std.mem.span(uri_w.?).len;
-                        const uri_u8 = std.unicode.utf16LeToUtf8Alloc(std.heap.smp_allocator, uri_w.?[0..slen]) catch return win32.S_OK;
-                        defer std.heap.smp_allocator.free(uri_u8);
+                        const uri_u8 = std.unicode.utf16LeToUtf8Alloc(heap.gpa, uri_w.?[0..slen]) catch return win32.S_OK;
+                        defer heap.gpa.free(uri_u8);
 
                         var user_init: win32.BOOL = .FALSE;
                         _ = a.lpVtbl.get_IsUserInitiated(a, &user_init);
@@ -740,10 +741,10 @@ pub fn WindowCreator(
                                     const id = window_open_counter.fetchAdd(1, .monotonic);
                                     var label_buf: [32]u8 = undefined;
                                     const label = std.fmt.bufPrint(&label_buf, "win-{d}", .{id}) catch return win32.S_OK;
-                                    const label_z = std.heap.smp_allocator.dupeZ(u8, label) catch return win32.S_OK;
-                                    defer std.heap.smp_allocator.free(label_z);
-                                    const uri_z = std.heap.smp_allocator.dupeZ(u8, uri_u8) catch return win32.S_OK;
-                                    defer std.heap.smp_allocator.free(uri_z);
+                                    const label_z = heap.gpa.dupeZ(u8, label) catch return win32.S_OK;
+                                    defer heap.gpa.free(label_z);
+                                    const uri_z = heap.gpa.dupeZ(u8, uri_u8) catch return win32.S_OK;
+                                    defer heap.gpa.free(uri_z);
                                     _ = App.openWindow(.{
                                         .label = label_z,
                                         .url = uri_z,
@@ -753,8 +754,8 @@ pub fn WindowCreator(
                                 }
                             },
                             .open_external => {
-                                const uri_z = std.heap.smp_allocator.dupeZ(u8, uri_u8) catch return win32.S_OK;
-                                defer std.heap.smp_allocator.free(uri_z);
+                                const uri_z = heap.gpa.dupeZ(u8, uri_u8) catch return win32.S_OK;
+                                defer heap.gpa.free(uri_z);
                                 App.openExternal(uri_z);
                             },
                             .block => {
@@ -857,8 +858,8 @@ pub fn WindowCreator(
                 var src_w: ?win32.LPWSTR = null;
                 if (view.lpVtbl.get_Source(view, @ptrCast(&src_w)) < 0 or src_w == null) return false;
                 defer win32.CoTaskMemFree(src_w);
-                const src = std.unicode.utf16LeToUtf8Alloc(std.heap.smp_allocator, std.mem.span(src_w.?)) catch return false;
-                defer std.heap.smp_allocator.free(src);
+                const src = std.unicode.utf16LeToUtf8Alloc(heap.gpa, std.mem.span(src_w.?)) catch return false;
+                defer heap.gpa.free(src);
                 var buf: [512]u8 = undefined;
                 const o = security.origin(&buf, src) orelse return false;
                 return std.mem.eql(u8, o, local.dev_origin.?);
@@ -952,7 +953,7 @@ pub fn WindowCreator(
                 _ = self.controller.lpVtbl.Release(self.controller);
                 _ = self.env.lpVtbl.Release(self.env);
 
-                std.heap.smp_allocator.destroy(self);
+                heap.gpa.destroy(self);
             }
 
             fn deinitTypeErased(ctx: *anyopaque) void {
@@ -980,7 +981,7 @@ pub fn WindowCreator(
                 if (self.ref_count.fetchSub(1, .acq_rel) == 1) {
                     if (self.controller) |c| _ = c.lpVtbl.Release(c);
                     if (self.env) |e| _ = e.lpVtbl.Release(e);
-                    std.heap.smp_allocator.destroy(self);
+                    heap.gpa.destroy(self);
                 }
             }
         };
@@ -1017,7 +1018,7 @@ pub fn WindowCreator(
                 const prev = c_self.ref_count.fetchSub(1, .acq_rel);
                 if (prev == 1) {
                     c_self.ctrl_state.unref();
-                    std.heap.smp_allocator.destroy(c_self);
+                    heap.gpa.destroy(c_self);
                     return 0;
                 }
                 return prev - 1;
@@ -1073,7 +1074,7 @@ pub fn WindowCreator(
                 const prev = self.ref_count.fetchSub(1, .acq_rel);
                 if (prev == 1) {
                     self.init_state.unref();
-                    std.heap.smp_allocator.destroy(self);
+                    heap.gpa.destroy(self);
                     return 0;
                 }
                 return prev - 1;
@@ -1093,7 +1094,7 @@ pub fn WindowCreator(
                 _ = env.lpVtbl.AddRef(env);
                 self.init_state.env = env;
 
-                const gpa = std.heap.smp_allocator;
+                const gpa = heap.gpa;
                 const ctrl_handler = gpa.create(CtrlHandler) catch {
                     self.init_state.err = win32.E_FAIL;
                     self.init_state.completed.store(true, .release);
@@ -1158,7 +1159,7 @@ pub fn WindowCreator(
             try registerWindowClass();
 
             const hInst: win32.HINSTANCE = @ptrCast(win32.GetModuleHandleW(null) orelse return error.NoModuleHandle);
-            const gpa = std.heap.smp_allocator;
+            const gpa = heap.gpa;
 
             const title_w = try std.unicode.utf8ToUtf16LeAllocZ(gpa, options.title);
             defer gpa.free(title_w);
@@ -1228,7 +1229,7 @@ pub fn WindowCreator(
         /// The WebView2 renderer: environment, controller and view, the
         /// event handlers, then the first page once the bridge applies.
         fn createWebViewWindow(hwnd: win32.HWND, options: App.WindowOptions, win_inst: *App.Window, style: win32.DWORD, ex_style: win32.DWORD) anyerror!WindowHandle {
-            const gpa = std.heap.smp_allocator;
+            const gpa = heap.gpa;
             const user_data_folder_w = webViewUserDataFolder(gpa);
             defer if (user_data_folder_w) |ud| gpa.free(ud);
 
@@ -1315,7 +1316,7 @@ pub fn WindowCreator(
         /// Creates the WebView2 environment and controller for `hwnd`; the
         /// caller owns (and releases) both.
         fn initWebView2(hwnd: win32.HWND, user_data_ptr: ?win32.LPCWSTR) anyerror!WebView2Created {
-            const gpa = std.heap.smp_allocator;
+            const gpa = heap.gpa;
             const state = try gpa.create(InitState);
             state.* = .{};
 
@@ -1550,7 +1551,7 @@ pub fn WindowCreator(
         /// -Dnative_ui: the page's HTML, CSS and JS run on the native renderer
         /// (QuickJS, Yoga, Direct2D/DirectWrite and EDIT controls), no WebView2.
         fn createNativeWindow(hwnd: win32.HWND, options: App.WindowOptions, win_inst: *App.Window, style: win32.DWORD, ex_style: win32.DWORD) anyerror!WindowHandle {
-            const gpa = std.heap.smp_allocator;
+            const gpa = heap.gpa;
             // A menu bar takes its height from the client area: grow the
             // window first, so the page gets the requested size.
             if (ShellMod.on_window_created_fn) |hook| {

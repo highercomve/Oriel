@@ -50,7 +50,7 @@ const app = @import("oriel_app");
 pub const Commands = struct {
     /// invoke("launches"): counts the app's launches across restarts.
     pub fn launches(_: std.mem.Allocator) !i64 {
-        var store = try oriel.store.Store.open(std.heap.smp_allocator, app.build.id, "settings");
+        var store = try oriel.store.Store.open(oriel.gpa, app.build.id, "settings");
         defer store.deinit();
         const n = (store.getInt("launches", i64) orelse 0) + 1;
         try store.set("launches", n); // saved to settings.json now
@@ -135,7 +135,7 @@ const app = @import("oriel_app");
 var settings: *oriel.store.Store = undefined;
 
 fn setup() !void {
-    settings = try oriel.store.Store.open(std.heap.smp_allocator, app.build.id, "settings");
+    settings = try oriel.store.Store.open(oriel.gpa, app.build.id, "settings");
 }
 
 pub const Commands = struct {

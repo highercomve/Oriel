@@ -319,8 +319,14 @@ const MockBackend = struct {
     var fail_write = false;
 
     pub const Mutex = struct {
-        pub fn init(_: *Mutex) void {}
-        pub fn deinit(_: *Mutex) void {}
+        /// Initialized and not deinitialized yet.
+        var live: usize = 0;
+        pub fn init(_: *Mutex) void {
+            live += 1;
+        }
+        pub fn deinit(_: *Mutex) void {
+            live -= 1;
+        }
         pub fn lock(_: *Mutex) void {}
         pub fn unlock(_: *Mutex) void {}
     };
@@ -508,10 +514,62 @@ fn openAllocationFailures(gpa: std.mem.Allocator) !void {
 }
 
 test "GenericStore: openPath propagates every allocation failure without changing disk" {
+    // LAWS.md: unreadable-store-is-kept
     try std.testing.checkAllAllocationFailures(std.testing.allocator, openAllocationFailures, .{});
 }
 
+/// Fails one allocation and then works again, as when memory frees up.
+const OneFailure = struct {
+    child: std.mem.Allocator,
+    countdown: usize,
+
+    fn allocator(self: *OneFailure) std.mem.Allocator {
+        return .{ .ptr = self, .vtable = &.{ .alloc = alloc, .resize = resize, .remap = remap, .free = free } };
+    }
+    fn alloc(p: *anyopaque, len: usize, alignment: std.mem.Alignment, ra: usize) ?[*]u8 {
+        const self: *OneFailure = @ptrCast(@alignCast(p));
+        self.countdown -%= 1;
+        return if (self.countdown == 0) null else self.child.rawAlloc(len, alignment, ra);
+    }
+    fn resize(p: *anyopaque, m: []u8, alignment: std.mem.Alignment, len: usize, ra: usize) bool {
+        const self: *OneFailure = @ptrCast(@alignCast(p));
+        return self.child.rawResize(m, alignment, len, ra);
+    }
+    fn remap(p: *anyopaque, m: []u8, alignment: std.mem.Alignment, len: usize, ra: usize) ?[*]u8 {
+        const self: *OneFailure = @ptrCast(@alignCast(p));
+        return self.child.rawRemap(m, alignment, len, ra);
+    }
+    fn free(p: *anyopaque, m: []u8, alignment: std.mem.Alignment, ra: usize) void {
+        const self: *OneFailure = @ptrCast(@alignCast(p));
+        self.child.rawFree(m, alignment, ra);
+    }
+};
+
+test "GenericStore: one failed allocation while loading is not a corrupt file" {
+    // LAWS.md: unreadable-store-is-kept
+    const original = "{\"key\":\"value\",\"list\":[1,2,3]}";
+    var failures: usize = 0;
+    for (1..100) |n| {
+        MockBackend.reset();
+        defer MockBackend.reset();
+        try MockBackend.writeFileAtomic("/test/store.json", original);
+        var failing: OneFailure = .{ .child = std.testing.allocator, .countdown = n };
+        const store = GenericStore(MockBackend).openPath(failing.allocator(), "/test/store.json") catch |err| {
+            try std.testing.expectEqual(error.OutOfMemory, err);
+            try std.testing.expect(MockBackend.backup_data == null);
+            try std.testing.expectEqualStrings(original, MockBackend.stored_data.?);
+            try std.testing.expectEqual(0, MockBackend.Mutex.live);
+            failures += 1;
+            continue;
+        };
+        defer store.deinit();
+        try std.testing.expectEqual(2, store.map.count());
+    }
+    try std.testing.expect(failures > 3);
+}
+
 test "GenericStore: invalid JSON and non-object roots preserve original bytes" {
+    // LAWS.md: unreadable-store-is-kept
     for ([_][]const u8{ "{invalid", "[1,2]", "null" }) |original| {
         MockBackend.reset();
         defer MockBackend.reset();
@@ -528,6 +586,7 @@ test "GenericStore: invalid JSON and non-object roots preserve original bytes" {
 }
 
 test "GenericStore: failed quarantine prevents opening and overwriting original" {
+    // LAWS.md: unreadable-store-is-kept
     MockBackend.reset();
     defer MockBackend.reset();
     const original = "{invalid";

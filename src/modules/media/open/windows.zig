@@ -12,6 +12,7 @@
 //!    to ensure no intermediate reparse points / directory junctions were traversed.
 
 const std = @import("std");
+const heap = @import("../../../core/heap.zig");
 const win32 = @import("../../../platform/windows/win32.zig");
 const common = @import("../common.zig");
 
@@ -37,7 +38,7 @@ pub const Opened = struct {
 /// Open the root directory as a Win32 directory HANDLE.
 /// Requires FILE_FLAG_BACKUP_SEMANTICS to open a directory handle in Win32.
 pub fn openRoot(path: []const u8) OpenError!Root {
-    const gpa = std.heap.smp_allocator;
+    const gpa = heap.gpa;
     const path_w = std.unicode.utf8ToUtf16LeAllocZ(gpa, path) catch return error.NotFound;
     defer gpa.free(path_w);
 
@@ -77,7 +78,7 @@ pub fn openInRoot(root: Root, rel: []const u8, policy: SymlinkPolicy) OpenError!
     // 1. Security-critical lexical validation
     try common.validateWindowsPath(rel);
 
-    const gpa = std.heap.smp_allocator;
+    const gpa = heap.gpa;
 
     // 2. Query canonical path of the root directory (heap buffer to avoid stack overflow)
     const root_final_w = gpa.alloc(u16, 32768) catch return error.Unexpected;

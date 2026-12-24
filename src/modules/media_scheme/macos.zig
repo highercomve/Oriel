@@ -9,6 +9,7 @@
 //! the task is called (WebKit raises an exception if one is).
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const apple = @import("../../platform/apple/apple.zig");
 const ShellMod = @import("../../platform/macos/Shell.zig");
 const range = @import("../media/range.zig");
@@ -117,7 +118,7 @@ pub fn handle(task: Object, url: Object, rel_path: []const u8) void {
         return;
     }
 
-    const gpa = std.heap.smp_allocator;
+    const gpa = heap.gpa;
     const acked = apple.Semaphore.create() catch return failNow(task, file);
     const stream = gpa.create(Stream) catch {
         acked.deinit();
@@ -218,7 +219,7 @@ fn unregister(stream: *Stream) bool {
 fn destroy(stream: *Stream) void {
     _ = c.close(stream.fd);
     stream.acked.deinit();
-    std.heap.smp_allocator.destroy(stream);
+    heap.gpa.destroy(stream);
 }
 
 fn failNow(task: Object, file: open.Opened) void {

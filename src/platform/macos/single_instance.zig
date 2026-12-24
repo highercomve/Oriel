@@ -26,6 +26,7 @@
 //! <id> is the app id reduced to [A-Za-z0-9._-] plus a hash of the full id.
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const ShellMod = @import("Shell.zig");
 
 const c = std.c;
@@ -145,7 +146,7 @@ pub fn acquire(app_id: []const u8, args: []const []const u8, on_second: *const f
         log.err("single instance: can't forward this launch's arguments ({s})", .{@errorName(err)});
         return .failed;
     };
-    defer std.heap.smp_allocator.free(message);
+    defer heap.gpa.free(message);
 
     const fd = c.open(p.lock.ptr, .{ .ACCMODE = .RDWR, .CREAT = true, .NOFOLLOW = true, .CLOEXEC = true }, @as(c.mode_t, 0o600));
     if (fd < 0) {
@@ -188,7 +189,7 @@ fn ownedLockFile(fd: c_int) bool {
 }
 
 fn encode(args: []const []const u8) ![]u8 {
-    var buf: std.Io.Writer.Allocating = .init(std.heap.smp_allocator);
+    var buf: std.Io.Writer.Allocating = .init(heap.gpa);
     errdefer buf.deinit();
     try std.json.Stringify.value(args, .{}, &buf.writer);
     if (buf.written().len > max_message) return error.ArgumentsTooLarge;
@@ -299,7 +300,7 @@ fn acceptLoop(fd: c_int) void {
 /// One later launch: read its arguments, hand them to the main thread, ack.
 fn serve(conn: c_int) void {
     if (!samePeer(conn)) return;
-    const gpa = std.heap.smp_allocator;
+    const gpa = heap.gpa;
     var data: std.ArrayList(u8) = .empty;
     defer data.deinit(gpa);
     var buf: [4096]u8 = undefined;
@@ -337,7 +338,7 @@ const Delivery = struct {
     fn cleanup(ctx: ?*anyopaque) void {
         const self: *Delivery = @ptrCast(@alignCast(ctx.?));
         self.parsed.deinit();
-        std.heap.smp_allocator.destroy(self);
+        heap.gpa.destroy(self);
     }
 };
 
@@ -371,7 +372,7 @@ test userTempDir {
 
 test encode {
     const small = try encode(&.{ "a", "b c" });
-    defer std.heap.smp_allocator.free(small);
+    defer heap.gpa.free(small);
     try std.testing.expectEqualStrings("[\"a\",\"b c\"]", small);
     const big = [_][]const u8{"x" ** (max_message + 1)};
     try std.testing.expectError(error.ArgumentsTooLarge, encode(&big));

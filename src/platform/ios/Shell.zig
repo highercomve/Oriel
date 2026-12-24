@@ -8,6 +8,7 @@
 //! and exits the process, which Apple discourages outside of fatal errors.
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const apple = @import("../apple/apple.zig");
 const Object = apple.Object;
 const window = @import("window.zig");
@@ -82,7 +83,7 @@ pub fn dispatchWithCleanup(
         if (cleanup) |c| c(ctx) else log.warn("dispatchToMainThread: dropped a task queued after shutdown", .{});
         return;
     }
-    task_queue.append(std.heap.smp_allocator, .{ .run_fn = func, .ctx = ctx, .cleanup_fn = cleanup }) catch {
+    task_queue.append(heap.gpa, .{ .run_fn = func, .ctx = ctx, .cleanup_fn = cleanup }) catch {
         task_mutex.unlock();
         log.err("dispatchToMainThread failed: out of memory", .{});
         if (cleanup) |c| c(ctx);
@@ -114,7 +115,7 @@ fn takeTasks() ?std.ArrayList(Task) {
 
 pub fn processDispatchQueue() void {
     var tasks = takeTasks() orelse return;
-    defer tasks.deinit(std.heap.smp_allocator);
+    defer tasks.deinit(heap.gpa);
     const pool = apple.objc.AutoreleasePool.init();
     defer pool.deinit();
     for (tasks.items) |t| t.run_fn(t.ctx);
@@ -127,7 +128,7 @@ pub fn processDispatchQueue() void {
 fn drainAtShutdown() void {
     while (takeTasks()) |taken| {
         var tasks = taken;
-        defer tasks.deinit(std.heap.smp_allocator);
+        defer tasks.deinit(heap.gpa);
         const pool = apple.objc.AutoreleasePool.init();
         defer pool.deinit();
         for (tasks.items) |t| {
@@ -507,7 +508,7 @@ pub fn Shell(comptime api: App.Api, comptime config: App.Config) type {
             const extra = (serial == 0 and main_scene != null) or serial == std.math.maxInt(u64);
             const ui_window = if (extra) null else window.attachToScene(scene, serial);
             if (ui_window) |w| {
-                scenes.append(std.heap.smp_allocator, .{ .scene = scene_id, .ui_window = w.value }) catch {
+                scenes.append(heap.gpa, .{ .scene = scene_id, .ui_window = w.value }) catch {
                     // The window's state must not keep the UIWindow it frees.
                     window.detachFromScene(w.value);
                     w.release();
@@ -567,12 +568,12 @@ pub fn Shell(comptime api: App.Api, comptime config: App.Config) type {
             const all = contexts.msgSend(Object, "allObjects", .{});
             const n = all.msgSend(c_ulong, "count", .{});
             var paths: std.ArrayList([]const u8) = .empty;
-            defer paths.deinit(std.heap.smp_allocator);
+            defer paths.deinit(heap.gpa);
             for (0..n) |i| {
                 const u = all.msgSend(Object, "objectAtIndex:", .{@as(c_ulong, i)}).msgSend(Object, "URL", .{});
                 if (u.value == null or !apple.isTrue(u.msgSend(apple.c.BOOL, "isFileURL", .{}))) continue;
                 const path = apple.utf8(u.msgSend(Object, "path", .{})) orelse continue;
-                paths.append(std.heap.smp_allocator, path) catch return;
+                paths.append(heap.gpa, path) catch return;
             }
             if (paths.items.len == 0) return;
             if (!cold) if (App.getWindow("main")) |w| w.show();
@@ -627,7 +628,7 @@ pub fn Shell(comptime api: App.Api, comptime config: App.Config) type {
             lifecycle.dispatch(.terminating);
             window.destroyAllWindows();
             for (scenes.items) |e| (Object{ .value = e.ui_window }).release();
-            scenes.clearAndFree(std.heap.smp_allocator);
+            scenes.clearAndFree(heap.gpa);
             main_scene = null;
             drainAtShutdown();
             active_create_window_fn = null;

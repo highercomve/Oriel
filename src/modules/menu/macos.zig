@@ -8,6 +8,7 @@
 //! thread; check items toggle before the callback gets the new state.
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const apple = @import("../../platform/apple/apple.zig");
 const ShellMod = @import("../../platform/macos/Shell.zig");
 const oriel = @import("../../oriel.zig");
@@ -65,7 +66,7 @@ pub fn keyEquivalent(accel: common.ParsedAccelerator) ?KeyEquivalent {
 
 /// Item ids by NSMenuItem tag (index), for the menu currently installed.
 var ids: std.ArrayList([]const u8) = .empty;
-var ids_arena: std.heap.ArenaAllocator = .init(std.heap.smp_allocator);
+var ids_arena: std.heap.ArenaAllocator = .init(heap.gpa);
 var callback: ?ActionCallback = null;
 /// The shared action target (+1 for the process lifetime).
 var target: Object = apple.nil;
@@ -120,7 +121,7 @@ fn nsItem(title: []const u8, action: bool, key: ?KeyEquivalent) !Object {
 
 fn addId(id: []const u8) !isize {
     const copy = try ids_arena.allocator().dupe(u8, id);
-    try ids.append(std.heap.smp_allocator, copy);
+    try ids.append(heap.gpa, copy);
     return @intCast(ids.items.len - 1);
 }
 
@@ -201,7 +202,7 @@ fn setNow(items: []const MenuItem, on_action: ActionCallback) !void {
     const old_ids = ids;
     const old_arena = ids_arena;
     ids = .empty;
-    ids_arena = .init(std.heap.smp_allocator);
+    ids_arena = .init(heap.gpa);
     var installed = false;
     defer {
         var discard_ids = if (installed) old_ids else ids;
@@ -210,7 +211,7 @@ fn setNow(items: []const MenuItem, on_action: ActionCallback) !void {
             ids = old_ids;
             ids_arena = old_arena;
         }
-        discard_ids.deinit(std.heap.smp_allocator);
+        discard_ids.deinit(heap.gpa);
         discard_arena.deinit();
     }
 

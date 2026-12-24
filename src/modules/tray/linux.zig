@@ -24,6 +24,7 @@
 //! callbacks run on the main thread.
 
 const std = @import("std");
+const heap = @import("../../core/heap.zig");
 const glib = @import("glib");
 const gio = @import("gio");
 const zigimg = @import("zigimg");
@@ -82,14 +83,14 @@ fn menuProperties(menu: *Menu, id: i32) *glib.Variant {
 /// `(ia{sv}av)`.
 fn menuLayout(menu: *Menu, id: i32, depth: i32) *glib.Variant {
     var children: std.ArrayList(*glib.Variant) = .empty;
-    defer children.deinit(std.heap.smp_allocator);
+    defer children.deinit(heap.gpa);
     if (depth != 0) {
         // `depth` comes from any session-bus caller: any negative means all.
         const next = if (depth < 0) -1 else depth - 1;
         if (menu.node(id)) |n| {
             for (n.children) |child| {
                 const v = glib.Variant.newVariant(menuLayout(menu, child, next));
-                children.append(std.heap.smp_allocator, v) catch {
+                children.append(heap.gpa, v) catch {
                     // Not handed to newArray: sink and drop the floating ref.
                     _ = v.refSink();
                     v.unref();

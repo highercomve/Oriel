@@ -28,7 +28,7 @@ pub fn init(app_io: std.Io, id: []const u8) void {
 /// memory if that directory can't be used.
 fn database() !sql.Db {
     if (db) |d| return d;
-    const gpa = std.heap.smp_allocator;
+    const gpa = oriel.gpa;
     const d = open: {
         const dir = oriel.paths.appData(gpa, .{ .name = app_id }) catch |err| {
             log.warn("no data dir ({s}): notes are kept in memory", .{@errorName(err)});
