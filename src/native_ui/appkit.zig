@@ -1876,10 +1876,12 @@ fn buttonLook(n: *const Node, f: *Field) void {
     const col = n.props.col orelse tree_mod.Color{ -1, -1, -1, -1 };
     const nums = [_]f32{ n.props.fz orelse -1, n.props.fwt orelse -1, col[0], col[1], col[2], col[3] };
     h.update(std.mem.asBytes(&nums));
-    h.update(&.{ @intCast(bz.style), @intCast(bz.size), @intFromBool(n.props.it), @intFromBool(n.props.mono), @intFromBool(n.props.dis), @intFromBool(n.props.dk) });
+    h.update(&.{ @intCast(bz.style), @intCast(bz.size), @intFromBool(n.props.it), @intFromBool(n.props.mono), @intFromBool(n.props.dis), @intFromBool(n.props.dk), @intFromBool(draw.buttonHasBox(n)) });
+    h.update(n.props.ta orelse "");
     const look = h.final() | 1;
     if (look == f.look) return;
     f.look = look;
+    b.msgSend(void, "setBordered:", .{apple.boolean(!draw.buttonHasBox(n))});
     b.msgSend(void, "setBezelStyle:", .{bz.style});
     b.msgSend(void, "setControlSize:", .{bz.size});
     // (The page's scheme, not the system's: a light page in dark mode.)
@@ -1897,7 +1899,9 @@ fn buttonLook(n: *const Node, f: *Field) void {
         NSColor.msgSend(Object, if (n.props.dis) "disabledControlTextColor" else "controlTextColor", .{});
     const para = apple.class("NSMutableParagraphStyle").msgSend(Object, "new", .{});
     defer para.release();
-    para.msgSend(void, "setAlignment:", .{@as(c_long, 1)}); // centered (NSTextAlignmentCenter)
+    // NSTextAlignmentLeft 0, Center 1.
+    const left = if (n.props.ta) |alignment| std.mem.eql(u8, alignment, "left") else false;
+    para.msgSend(void, "setAlignment:", .{@as(c_long, if (left) 0 else 1)});
     para.msgSend(void, "setLineBreakMode:", .{@as(c_ulong, 4)}); // truncated at the end
     const attrs = apple.class("NSDictionary").msgSend(Object, "dictionaryWithObjects:forKeys:count:", .{
         &[_]id{ fnt.value, color.value, para.value },
@@ -1914,6 +1918,7 @@ fn buttonLook(n: *const Node, f: *Field) void {
 /// takes in the shadow and focus ring around it.
 fn buttonFrame(n: *const Node, b: Object) tree_mod.Rect {
     var box = n.frame;
+    if (draw.buttonHasBox(n)) return box;
     const bz = bezelFor(box.h);
     if (bz.style == 1) {
         const bh = bezel_heights[bz.size];

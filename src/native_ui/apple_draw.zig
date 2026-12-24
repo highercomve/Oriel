@@ -451,6 +451,13 @@ pub fn buttonLabel(gpa: std.mem.Allocator, n: *const Node) ?[]u8 {
     return out.toOwnedSlice(gpa) catch null;
 }
 
+/// Whether a native button has a box of its own (an .oriel <control> with a
+/// background or border; a page's styled button isn't native). paintNode
+/// draws it, so the platform's must not cover it.
+pub fn buttonHasBox(n: *const Node) bool {
+    return n.props.bg != null or n.props.bw != null;
+}
+
 /// A native button's content size: its label on one line in the page's
 /// font (the bezel is drawn around it in the padding and border room).
 pub fn buttonLabelSize(comptime font_class: [:0]const u8, n: *const Node) [2]f32 {

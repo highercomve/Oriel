@@ -197,6 +197,8 @@ const Field = struct {
     fg: c.COLORREF = 0,
     /// A select's theme is the dark one (its background is dark).
     dark_theme: bool = false,
+    /// A button's own colors and box, as last painted (syncButton).
+    button_look: u64 = 0,
     /// A textarea's placeholder (owned; the cue banner is single-line only),
     /// painted by fieldProc while the field is empty.
     ph: ?[:0]u16 = null,
@@ -1860,6 +1862,15 @@ fn syncButton(s: *Surface, f: *Field, n: *Node) void {
         defer s.gpa.free(w);
         _ = c.SetWindowTextW(f.hwnd, w.ptr);
     }
+    var colors = std.hash.Wyhash.init(0);
+    std.hash.autoHashStrat(&colors, .{
+        rgba(n.props.col), rgba(if (n.props.bg) |bg| bg.color else null), rgba(if (n.props.bc) |bc| bc[0] else null), n.props.dis,
+    }, .Shallow);
+    const look = colors.final();
+    if (look != f.button_look) {
+        f.button_look = look;
+        _ = c.InvalidateRect(f.hwnd, null, c.TRUE);
+    }
     const dark = s.forced == null and n.props.dk;
     if (dark != f.dark_theme) {
         f.dark_theme = dark;
@@ -1868,14 +1879,59 @@ fn syncButton(s: *Surface, f: *Field, n: *Node) void {
     }
 }
 
+fn rgba(color: ?tree_mod.Color) ?[4]u32 {
+    return @bitCast(color orelse return null);
+}
+
+/// The box an .oriel <control> gave itself (background, border, corners) in
+/// place of the theme's, a little lighter under the mouse and darker pressed.
+fn buttonBox(s: *Surface, n: *Node, hdc: c.HDC, rc: c.RECT, state: c_int) void {
+    const behind = colorBehind(s, n);
+    var fill = behind;
+    if (n.props.bg) |bg| if (bg.color) |col| {
+        const shift: f32 = switch (state) {
+            2 => 16,
+            3 => -16,
+            else => 0,
+        };
+        fill = flattened(.{ col[0] + shift, col[1] + shift, col[2] + shift, col[3] }, behind);
+    };
+    const width: c_int = if (n.props.bw) |bw| @intFromFloat(@round(bw[0] * s.scale)) else 0;
+    const edge = if (width > 0) (if (n.props.bc) |bc| flattened(bc[0], behind) else fill) else fill;
+    const back = c.CreateSolidBrush(behind) orelse return;
+    defer _ = c.DeleteObject(back);
+    _ = c.FillRect(hdc, &rc, back);
+    const brush = c.CreateSolidBrush(fill) orelse return;
+    defer _ = c.DeleteObject(brush);
+    const pen = c.CreatePen(c.PS_INSIDEFRAME, @max(1, width), edge) orelse return;
+    defer _ = c.DeleteObject(pen);
+    const old_brush = c.SelectObject(hdc, brush);
+    defer _ = c.SelectObject(hdc, old_brush);
+    const old_pen = c.SelectObject(hdc, pen);
+    defer _ = c.SelectObject(hdc, old_pen);
+    const corner: c_int = @intFromFloat(@round(n.radiusXY().x[0] * 2 * s.scale));
+    _ = c.RoundRect(hdc, rc.left, rc.top, rc.right, rc.bottom, corner, corner);
+}
+
+/// `color` over an opaque one: GDI has no alpha.
+fn flattened(color: tree_mod.Color, behind: c.COLORREF) c.COLORREF {
+    var out: tree_mod.Color = .{ 0, 0, 0, 1 };
+    for (out[0..3], color[0..3], [_]u5{ 0, 8, 16 }) |*o, top, shift| {
+        const under: f32 = @floatFromInt((behind >> shift) & 0xFF);
+        o.* = under + (top - under) * color[3];
+    }
+    return colorRef(out);
+}
+
 /// A native button whose label the page colored (Props.col): drawn
 /// here at NM_CUSTOMDRAW, the theme's button and the label in that color
 /// (a themed BUTTON ignores the DC's text color). Null: the button's own.
 fn buttonDraw(s: *Surface, cd: *c.NMCUSTOMDRAW) ?c.LRESULT {
     const fx = fieldOf(s, cd.hdr.hwndFrom) orelse return null;
     if (fx.field.kind != .button or cd.dwDrawStage != c.CDDS_PREPAINT) return null;
+    const has_box = fx.node.props.bg != null or fx.node.props.bw != null;
     // Props.col only when the page colored the button (render.js).
-    const color = fx.node.props.col orelse return null;
+    const color = fx.node.props.col orelse if (has_box) tree_mod.Color{ 255, 255, 255, 1 } else return null;
     if (s.forced != null) return null; // high contrast: the system's
     const ux = uxtheme() orelse return null;
     const theme = buttonTheme(s.hwnd, fx.field.dark_theme) orelse return null;
@@ -1883,7 +1939,7 @@ fn buttonDraw(s: *Surface, cd: *c.NMCUSTOMDRAW) ?c.LRESULT {
     // PBS_NORMAL 1, HOT 2, PRESSED 3, DISABLED 4, DEFAULTED 5.
     const state: c_int = if (st & c.CDIS_DISABLED != 0) 4 else if (st & c.CDIS_SELECTED != 0) 3 else if (st & c.CDIS_HOT != 0) 2 else if (st & c.CDIS_FOCUS != 0) 5 else 1;
     var rc = cd.rc;
-    _ = ux.draw(theme, cd.hdc, 1, state, &rc, null); // BP_PUSHBUTTON
+    if (has_box) buttonBox(s, fx.node, cd.hdc, rc, state) else _ = ux.draw(theme, cd.hdc, 1, state, &rc, null); // BP_PUSHBUTTON
     var text: [512]u16 = undefined;
     const len = c.GetWindowTextW(fx.field.hwnd, &text, text.len);
     const old_font = if (fx.field.font) |font| c.SelectObject(cd.hdc, font) else null;
@@ -1891,9 +1947,10 @@ fn buttonDraw(s: *Surface, cd: *c.NMCUSTOMDRAW) ?c.LRESULT {
         _ = c.SelectObject(cd.hdc, o);
     };
     _ = c.SetBkMode(cd.hdc, c.TRANSPARENT);
-    _ = c.SetTextColor(cd.hdc, colorRef(color));
+    _ = c.SetTextColor(cd.hdc, if (has_box and fx.node.props.dis) flattened(.{ color[0], color[1], color[2], color[3] * 0.4 }, colorBehind(s, fx.node)) else colorRef(color));
     _ = c.InflateRect(&rc, -4, -2);
-    _ = c.DrawTextW(cd.hdc, &text, len, &rc, c.DT_CENTER | c.DT_VCENTER | c.DT_SINGLELINE | c.DT_NOPREFIX);
+    const left = if (fx.node.props.ta) |alignment| std.mem.eql(u8, alignment, "left") else false;
+    _ = c.DrawTextW(cd.hdc, &text, len, &rc, @as(c.UINT, if (left) c.DT_LEFT else c.DT_CENTER) | c.DT_VCENTER | c.DT_SINGLELINE | c.DT_NOPREFIX);
     if (st & c.CDIS_FOCUS != 0 and st & c.CDIS_SHOWKEYBOARDCUES != 0) _ = c.DrawFocusRect(cd.hdc, &rc);
     return c.CDRF_SKIPDEFAULT;
 }

@@ -984,7 +984,7 @@ fn buttonLook(n: *const Node, f: *Field) void {
     const col = n.props.col orelse tree_mod.Color{ -1, -1, -1, -1 };
     const nums = [_]f32{ n.props.fz orelse -1, n.props.fwt orelse -1, col[0], col[1], col[2], col[3] };
     h.update(std.mem.asBytes(&nums));
-    h.update(&.{ @intFromBool(n.props.it), @intFromBool(n.props.mono), @intFromBool(n.props.dis), @intFromBool(n.props.dk) });
+    h.update(&.{ @intFromBool(n.props.it), @intFromBool(n.props.mono), @intFromBool(n.props.dis), @intFromBool(n.props.dk), @intFromBool(draw.buttonHasBox(n)) });
     const look = h.final() | 1;
     if (look == f.look) return;
     // UIUserInterfaceStyle light 1, dark 2: the page's, not the system's.
@@ -1007,6 +1007,7 @@ fn buttonLook(n: *const Node, f: *Field) void {
         @as(f64, c[0] / 255), @as(f64, c[1] / 255), @as(f64, c[2] / 255), @as(f64, c[3]) * @as(f64, if (n.props.dis) 0.4 else 1),
     }) else apple.nil;
     config.msgSend(void, "setBaseForegroundColor:", .{color});
+    if (draw.buttonHasBox(n)) config.msgSend(Object, "background", .{}).msgSend(void, "setBackgroundColor:", .{apple.class("UIColor").msgSend(Object, "clearColor", .{})});
     b.msgSend(void, "setConfiguration:", .{config});
     f.look = look;
 }
