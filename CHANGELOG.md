@@ -4,7 +4,10 @@ Notable changes in Oriel releases.
 
 ## [Unreleased]
 
-## [0.22.0] — 2026-12-24
+## [0.22.1] — 2026-12-24
+
+The first published 0.22 release: v0.22.0 was tagged, but its release was
+stopped by outdated documentation. The library code is the same.
 
 ### Added
 
