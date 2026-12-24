@@ -8,6 +8,7 @@
 //!   disks             getmntinfo: / (its APFS container: the Data volume
 //!                     shares it, and its numbers), /Volumes/*
 //!   network           sysctl NET_RT_IFLIST2 (64-bit counters)
+//!   graphics          the I/O Registry (gpu_macos.zig)
 //!   system            sysctl (model, OS version, Darwin release)
 //!
 //! No iowait (macOS doesn't count it), no frequency on Apple Silicon, and
@@ -19,6 +20,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const tm = @import("telemetry.zig");
 const applications = @import("applications.zig");
+const gpu = @import("gpu_macos.zig");
 
 const Io = std.Io;
 
@@ -235,6 +237,7 @@ pub const Sampler = struct {
     args_buf: []u8 = &.{},
     prev_time: ?Io.Clock.Timestamp = null,
     samples: u64 = 0,
+    gpu_sampler: ?gpu.Sampler = null,
 
     pub fn init(gpa: std.mem.Allocator, io: ?Io) Sampler {
         var s = Sampler{
@@ -301,6 +304,10 @@ pub const Sampler = struct {
     }
 
     pub fn sample(s: *Sampler, io: Io, arena: std.mem.Allocator) !tm.SystemSample {
+        return s.sample_with_options(io, arena, true, true);
+    }
+
+    pub fn sample_with_options(s: *Sampler, io: Io, arena: std.mem.Allocator, include_gpu: bool, include_gpu_processes: bool) !tm.SystemSample {
         const t0 = Io.Clock.Timestamp.now(io, .awake);
         s.samples += 1;
         const dt_ns: u64 = if (s.prev_time) |p| @intCast(@max(0, p.durationTo(t0).raw.toNanoseconds())) else 0;
@@ -313,6 +320,10 @@ pub const Sampler = struct {
         var scan = try s.scanProcesses(arena, dt_ns);
         const total_procs: u32 = @intCast(scan.procs.items.len);
         try s.attachMeta(arena, scan.procs.items, &scan.starts);
+        const gpus: []tm.GpuSample = if (include_gpu) blk: {
+            if (s.gpu_sampler == null) s.gpu_sampler = .init();
+            break :blk try s.gpu_sampler.?.sample(arena, scan.procs.items, include_gpu_processes, mem.total_bytes, dt_ns);
+        } else &.{};
         const apps = applications.visible(try applications.collect(arena, scan.procs.items));
         applications.order(apps, s.filter);
         const application_process_count = applications.prioritize(scan.procs.items, s.filter, s.application_id);
@@ -338,6 +349,8 @@ pub const Sampler = struct {
             .disks = disks,
             .net = nets,
             .sensors = &.{},
+            .gpus = gpus,
+            .gpu_processes_sampled = include_gpu and include_gpu_processes,
             .sample_time_ms = @as(f64, @floatFromInt(t0.durationTo(t1).raw.toNanoseconds())) / 1e6,
             .engine = "Mach + libproc + sysctl (0 spawns)",
         };
@@ -806,8 +819,18 @@ test "sampler: 20 samples, and what one holds" {
     std.debug.print("uptime {d} s, {d} processes, {d} threads, {d} running\n", .{ r.uptime_seconds, r.total_processes, r.threads_total, r.running });
     for (r.disks) |d| std.debug.print("disk {s} at {s} ({s}, {s}): {d} / {d}, r {d:.0} B/s w {d:.0} B/s\n", .{ d.name, d.mount, d.fs, d.device, d.used_bytes, d.total_bytes, d.read_bps, d.write_bps });
     for (r.net) |n| std.debug.print("net {s} up={} rx {d:.0} B/s tx {d:.0} B/s, totals {d} / {d}\n", .{ n.name, n.up, n.rx_bps, n.tx_bps, n.rx_total, n.tx_total });
+    for (r.gpus) |g| {
+        std.debug.print("gpu {s} ({s}): busy {?d}%, memory {any}, temp {?d:.1}, {d} processes\n", .{ g.name, g.id, g.utilization, g.memory(), g.temp_c, g.process_count });
+        for (g.processes.?) |p| std.debug.print("  gpu proc {d} {s}: {?d:.2}% | {s}\n", .{ p.pid, p.name, p.gpu_percent, p.executable });
+        // Every Mac's driver reports both.
+        try std.testing.expect(g.name.len > 0 and g.utilization != null);
+    }
     for (r.processes[0..@min(8, r.processes.len)]) |p| std.debug.print("proc {d} {s} [{s}] {s} thr {d} cpu {d:.1}% rss {d} | {s}\n", .{ p.pid, p.name, p.user, p.state, p.threads, p.cpu_percent, p.mem_rss_bytes, p.command });
     try std.testing.expect(r.cpu.per_core.len > 0);
     try std.testing.expect(r.mem.total_bytes > 0);
     try std.testing.expect(r.total_processes > 0);
+}
+
+test {
+    _ = gpu;
 }

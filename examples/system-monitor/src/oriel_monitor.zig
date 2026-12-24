@@ -23,6 +23,11 @@ const confirm_id: i64 = 3000;
 const rows_base: i64 = 10000;
 const disk_base: i64 = 20000;
 const app_rows_base: i64 = 30000;
+/// Where a sampler reports graphics.
+const has_gpu = builtin.os.tag == .linux or builtin.os.tag == .macos;
+/// What a GPU process's row shows: macOS tells its share of the GPU's time,
+/// not its memory.
+const gpu_amount = if (builtin.os.tag == .macos) "GPU %" else "VRAM";
 const gpu_base: i64 = 40000;
 const gpu_template: i64 = 17000;
 const gpu_row_template: i64 = 18000;
@@ -452,7 +457,7 @@ fn render_gpus(e: *ui.Engine) !void {
             .{ .name = "name", .value = gpu.name },
             .{ .name = "address", .value = gpu.id },
             .{ .name = "load", .value = if (gpu.utilization) |v| try std.fmt.bufPrint(&load, "GPU load {d}%", .{v}) else "GPU load —" },
-            .{ .name = "vram", .value = if (gpu.vram) |v| try std.fmt.bufPrint(&memory, "VRAM {s} ({d:.0}%)", .{ try fmt.gpu_memory(&amount, v), v.percent() }) else "VRAM —" },
+            .{ .name = "vram", .value = if (gpu.memory()) |v| try std.fmt.bufPrint(&memory, "{s} {s} ({d:.0}%)", .{ if (gpu.vram != null) "VRAM" else "Memory", try fmt.gpu_memory(&amount, v), v.percent() }) else "VRAM —" },
             .{ .name = "metrics", .value = try fmt.gpu_metrics(&metrics, gpu) },
         };
         if (e.tree.get(id) == null) {
@@ -606,8 +611,9 @@ fn render_gpu_rows(e: *ui.Engine) !void {
                 .graphics => "Graphics",
                 .compute => "Compute",
                 .both => "Graphics + compute",
+                .unknown => "—",
             } },
-            .{ .name = "vram", .value = if (p.memory_bytes) |v| try fmt.bytes(&amount, @floatFromInt(v)) else "—" },
+            .{ .name = "vram", .value = if (p.memory_bytes) |v| try fmt.bytes(&amount, @floatFromInt(v)) else if (p.gpu_percent) |v| try std.fmt.bufPrint(&amount, "{d:.1}%", .{v}) else "—" },
         };
         const id = gpu_rows_base + @as(i64, @intCast(i)) * gpu_row_stride;
         if (e.tree.get(id) == null) {
@@ -694,7 +700,8 @@ fn view_labels(e: *ui.Engine) !void {
     try display(e, sid("gpu-process-header"), s.gpu_view);
     if (!s.gpu_view) try display(e, sid("gpu-process-empty"), false);
     try display(e, sid("view-applications"), if (s.sample) |v| v.value.applications_supported else true);
-    try display(e, sid("view-gpu"), builtin.os.tag == .linux);
+    try display(e, sid("view-gpu"), has_gpu);
+    try text(e, sid("gpu-amount"), gpu_amount);
     try display(e, sid("sort-cpu"), !s.gpu_view);
     try display(e, sid("sort-threads"), !s.gpu_view);
     try text(e, sid("proc-title"), if (s.gpu_view) "GPU processes" else if (apps) "Applications" else if (s.application_id != 0) s.application_name[0..s.application_name_len] else "Processes");
@@ -1250,7 +1257,7 @@ fn sort_labels(e: *ui.Engine) !void {
         props.col = oriel.canvas.rgb(if (active) 0xf0f6fc else 0x8b949e);
         try e.tree.updateUiProps(id, props);
         // The label's run carries the color.
-        try label(e, id, if (s.gpu_view and std.mem.eql(u8, chip[0], "mem")) "VRAM" else chip[1]);
+        try label(e, id, if (s.gpu_view and std.mem.eql(u8, chip[0], "mem")) gpu_amount else chip[1]);
     }
     try label(e, sid("sort-dir"), if (order.descending) "▼" else "▲");
 }
@@ -1302,10 +1309,10 @@ fn responsive(e: *ui.Engine, panels: []const i64, processes_only: bool) !void {
     try e.tree.updateUiProps(sid("proc-scroll"), list);
 }
 fn settings_state(e: *ui.Engine) !void {
-    try display(e, Settings.id("gpu-setting", settings_id), builtin.os.tag == .linux);
+    try display(e, Settings.id("gpu-setting", settings_id), has_gpu);
     layout(e);
     inline for (model.sections, 0..) |name, i| try charts.toggle(e, &s.program, Settings.id(name ++ "-switch", settings_id), s.settings.shown[i]);
-    if (builtin.os.tag == .linux) try charts.toggle(e, &s.program, Settings.id("gpu-switch", settings_id), s.settings.show_gpu);
+    if (has_gpu) try charts.toggle(e, &s.program, Settings.id("gpu-switch", settings_id), s.settings.show_gpu);
 }
 
 fn action_hover(e: *ui.Engine, hovered: i64) !void {

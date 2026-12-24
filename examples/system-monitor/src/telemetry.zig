@@ -123,7 +123,9 @@ pub const GpuProcess = struct {
     /// Absolute executable path from the OS; empty when it could not be read.
     executable: []const u8 = "",
     memory_bytes: ?u64,
-    kind: enum { graphics, compute, both },
+    /// Share of the GPU's time since the last sample, where the OS tells.
+    gpu_percent: ?f64 = null,
+    kind: enum { graphics, compute, both, unknown },
 };
 
 pub const GpuSample = struct {
@@ -144,6 +146,11 @@ pub const GpuSample = struct {
     // Null when the driver does not expose a process list.
     processes: ?[]GpuProcess = null,
     process_count: usize = 0,
+
+    /// The memory to show first: its own, or what it takes of the system's.
+    pub fn memory(gpu: GpuSample) ?GpuMemory {
+        return gpu.vram orelse gpu.shared_memory;
+    }
 };
 
 pub const SystemSample = struct {

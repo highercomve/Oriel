@@ -70,7 +70,7 @@ pub const GpuHistories = struct {
             for (gpus) |gpu| {
                 if (!std.mem.eql(u8, std.mem.sliceTo(&d.id, 0), gpu.id)) continue;
                 d.utilization.push_optional(if (gpu.utilization) |v| @floatFromInt(v) else null);
-                d.vram.push_optional(if (gpu.vram) |v| v.percent() else null);
+                d.vram.push_optional(if (gpu.memory()) |v| v.percent() else null);
                 break;
             } else {
                 d.utilization.push_optional(null);
@@ -151,6 +151,8 @@ pub fn select_gpu_processes(gpus: []const tm.GpuSample, filter: []const u8, orde
                 .pid => std.math.order(x.pid, y.pid),
                 .name => std.ascii.orderIgnoreCase(x.name, y.name),
                 else => blk: {
+                    if (x.memory_bytes == null and y.memory_bytes == null)
+                        break :blk std.math.order(x.gpu_percent orelse -1, y.gpu_percent orelse -1);
                     if ((x.memory_bytes == null) != (y.memory_bytes == null)) return x.memory_bytes != null;
                     break :blk std.math.order(x.memory_bytes orelse 0, y.memory_bytes orelse 0);
                 },
@@ -336,6 +338,21 @@ test "GPU processes retain device identity and sort unknown VRAM after real valu
     try std.testing.expectEqualStrings("/opt/studio/bin/renderer", out[0].process.executable);
     try std.testing.expectEqual(@as(usize, 1), select_gpu_processes(&gpus, "--MODE=STUDIO", .{ .field = .name }, &out).len);
     try std.testing.expectEqualStrings("GPU A", out[0].gpu.name);
+}
+
+test "GPU processes without memory figures sort by their share of the GPU" {
+    var processes = [_]tm.GpuProcess{
+        .{ .pid = 1, .memory_bytes = null, .gpu_percent = 2.5, .kind = .graphics },
+        .{ .pid = 2, .memory_bytes = null, .kind = .graphics },
+        .{ .pid = 3, .memory_bytes = null, .gpu_percent = 40, .kind = .graphics },
+    };
+    const gpus = [_]tm.GpuSample{.{ .id = "8 cores", .name = "Apple M1", .processes = &processes, .process_count = 3, .shared_memory = .{ .used_bytes = 1, .total_bytes = 4 } }};
+    var out: [4]GpuProcessRow = undefined;
+    try std.testing.expectEqual(3, select_gpu_processes(&gpus, "", .{ .field = .mem, .descending = true }, &out).len);
+    for ([_]u32{ 3, 1, 2 }, out[0..3]) |pid, row| try std.testing.expectEqual(pid, row.process.pid);
+
+    // Its memory is the system's, and is what the card shows.
+    try std.testing.expectEqual(25, gpus[0].memory().?.percent());
 }
 
 test "selection filters before stable deterministic sorting" {

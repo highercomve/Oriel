@@ -46,11 +46,12 @@ pub fn gpu_metrics(buffer: []u8, gpu: tm.GpuSample) ![]const u8 {
         try separator(&w);
         try w.print("Fan {d} RPM", .{v});
     }
-    if (gpu.shared_memory) |v| {
+    // Without memory of its own the card shows this one already.
+    if (gpu.vram != null) if (gpu.shared_memory) |v| {
         var memory: [84]u8 = undefined;
         try separator(&w);
         try w.print("Shared {s}", .{try gpu_memory(&memory, v)});
-    }
+    };
     const link = .{ .{ "RX", gpu.pcie_rx_bps }, .{ "TX", gpu.pcie_tx_bps } };
     inline for (link) |field| if (field[1]) |v| {
         var b: [40]u8 = undefined;

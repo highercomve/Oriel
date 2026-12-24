@@ -106,17 +106,20 @@ aren't updated or drawn.
   over the last 60 samples, and a row per core with its own history,
   usage and current frequency; package temperature, load average, threads
   running and total.
-- **Graphics** (Linux): one card per adapter, with live GPU load and VRAM and
+- **Graphics** (Linux, macOS): one card per adapter, with live GPU load and VRAM and
   60-sample histories for both. Shows temperature, core/memory clocks, fan,
   power and PCIe traffic where the driver reports them (PCIe rates refresh
   every five samples). AMD reports VRAM and the shared-memory (GTT) pool
-  separately; reported APU power can include the CPU. Unsupported readings
-  are omitted or shown as `—`, not zero.
-- **GPU processes** (Linux): a tab beside **Applications** and **All processes**.
+  separately; reported APU power can include the CPU. A Mac's GPU shows its
+  load, its cores and how much of the system's memory it uses. Unsupported
+  readings are omitted or shown as `—`, not zero.
+- **GPU processes** (Linux, macOS): a tab beside **Applications** and **All processes**.
   Lists driver-reported processes with PID, name, command line, adapter,
   graphics/compute type and VRAM usage. Filter by name, command, path, PID or adapter;
   sort by VRAM, PID or name. Copy the full path or command line when available.
-  This tab is read-only and currently uses NVIDIA NVML. Turn
+  macOS tells each process's share of the GPU's time instead of its memory,
+  and not whether it draws or computes. This tab is read-only and uses NVIDIA
+  NVML on Linux and the I/O Registry on macOS. Turn
   off **Graphics** in Settings and leave the tab to skip GPU polling.
 - **Memory**: used, available, cached, free and swap, as bars.
 - **Disks**: each mounted block device with its size, use and read/write rates.
@@ -172,7 +175,7 @@ The page is the same everywhere; a sampler per OS fills it
 | Disks, I/O rates | ✓ ✓ | ✓ ✓ | ✓, no I/O rates yet |
 | Network | ✓ | ✓ (hardware adapters) | ✓ |
 | Sensors | ✓ (hwmon) | — | — |
-| Graphics | ✓ (NVIDIA NVML; AMD DRM/hwmon; other PCI adapters identified where possible) | — | — |
+| Graphics | ✓ (NVIDIA NVML; AMD DRM/hwmon; other PCI adapters identified where possible) | — | ✓ (I/O Registry, `gpu_macos.zig`; no temperature or power on Apple Silicon; AMD cards in Intel Macs untested) |
 | Processes: user, threads, command line | ✓ | ✓ (others' only as admin) | ✓ (root's only as root) |
 | Ending a process | SIGTERM | WM_CLOSE to its windows | SIGTERM |
 

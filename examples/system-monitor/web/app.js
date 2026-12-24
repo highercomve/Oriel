@@ -58,6 +58,8 @@
   let filterText = "";
   let applicationView = settings.applicationsView;
   let gpuView = false;
+  // What a GPU process's row shows: macOS tells its share of the GPU, not its memory.
+  let gpuAmount = "VRAM";
   const gpuOrder = { key: "mem", ascending: false };
   let applicationId = "0";
   let applicationName = "";
@@ -407,7 +409,7 @@
     for (const [id, history] of gpuHistory) {
       const gpu = byGpu.get(id);
       pushHistory(history.load, gpu?.utilization ?? null);
-      pushHistory(history.vram, vramPercent(gpu?.vram));
+      pushHistory(history.vram, vramPercent(gpu?.vram ?? gpu?.shared_memory));
     }
     lastUptime = sample.uptime_seconds || 0;
   }
@@ -539,7 +541,9 @@
       setText(card.name, gpu.name);
       setText(card.address, gpu.id);
       setText(card.load, `GPU load ${gpu.utilization == null ? "—" : `${gpu.utilization}%`}`);
-      setText(card.vram, `VRAM ${gpu.vram ? `${formatPool(gpu.vram)} (${Math.round(vramPercent(gpu.vram))}%)` : "—"}`);
+      // A GPU without memory of its own takes the system's.
+      const memory = gpu.vram ?? gpu.shared_memory;
+      setText(card.vram, `${memory && !gpu.vram ? "Memory" : "VRAM"} ${memory ? `${formatPool(memory)} (${Math.round(vramPercent(memory))}%)` : "—"}`);
       const metrics = [];
       if (gpu.temp_c != null) metrics.push(`${Math.round(gpu.temp_c)}°C`);
       if (gpu.core_mhz != null) metrics.push(`Core ${gpu.core_mhz} MHz`);
@@ -547,7 +551,7 @@
       if (gpu.power_w != null) metrics.push(`${Math.round(gpu.power_w)} W${gpu.power_limit_w == null ? "" : ` / ${Math.round(gpu.power_limit_w)} W`}`);
       if (gpu.fan_percent != null) metrics.push(`Fan ${gpu.fan_percent}%`);
       else if (gpu.fan_rpm != null) metrics.push(`Fan ${gpu.fan_rpm} RPM`);
-      if (gpu.shared_memory) metrics.push(`Shared ${formatPool(gpu.shared_memory)}`);
+      if (gpu.vram && gpu.shared_memory) metrics.push(`Shared ${formatPool(gpu.shared_memory)}`);
       if (gpu.pcie_rx_bps != null) metrics.push(`PCIe RX ${formatRate(gpu.pcie_rx_bps)}`);
       if (gpu.pcie_tx_bps != null) metrics.push(`PCIe TX ${formatRate(gpu.pcie_tx_bps)}`);
       setText(card.metrics, metrics.join(" · "));
@@ -751,8 +755,9 @@
     rows.sort((a, b) => {
       let diff;
       if (gpuOrder.key === "mem") {
-        if ((a.memory_bytes == null) !== (b.memory_bytes == null)) return a.memory_bytes == null ? 1 : -1;
-        diff = (a.memory_bytes ?? 0) - (b.memory_bytes ?? 0);
+        if (a.memory_bytes == null && b.memory_bytes == null) diff = (a.gpu_percent ?? -1) - (b.gpu_percent ?? -1);
+        else if ((a.memory_bytes == null) !== (b.memory_bytes == null)) return a.memory_bytes == null ? 1 : -1;
+        else diff = a.memory_bytes - b.memory_bytes;
       } else if (gpuOrder.key === "name") diff = a.name.toLowerCase().localeCompare(b.name.toLowerCase());
       else diff = a.pid - b.pid;
       return (gpuOrder.ascending ? diff : -diff) || a.pid - b.pid || a._gpu.id.localeCompare(b._gpu.id);
@@ -837,7 +842,7 @@
     setText($("process-view-title"), gpuView ? "GPU processes" : apps ? "Applications" : applicationId === "0" ? "Processes" : `Processes · ${applicationName}`);
     setText($("pid-heading"), apps ? "Processes" : "PID");
     setText(document.querySelector('[data-sort="pid"]'), apps ? "Count" : "PID");
-    setText(document.querySelector('[data-sort="mem"]'), gpuView ? "VRAM" : "Memory");
+    setText(document.querySelector('[data-sort="mem"]'), gpuView ? gpuAmount : "Memory");
     setText($("sort-dir-icon"), (gpuView ? gpuOrder.ascending : sortAscending) ? "▲" : "▼");
     for (const button of document.querySelectorAll(".toolbar [data-sort]")) {
       setClass(button, "hidden", gpuView && ["cpu", "threads"].includes(button.dataset.sort));
@@ -948,8 +953,8 @@
       setText(row.nameText, r.name || "Unknown process");
       setText(row.commandText, r.command || r.executable || "Command line unavailable");
       setText(row.cells.user, `${r._gpu.name} · ${r._gpu.id}`);
-      setText(row.cells.state, r.kind === "both" ? "Graphics + compute" : r.kind === "compute" ? "Compute" : "Graphics");
-      setText(row.cells.mem, r.memory_bytes == null ? "—" : formatBytes(r.memory_bytes));
+      setText(row.cells.state, r.kind === "both" ? "Graphics + compute" : r.kind === "compute" ? "Compute" : r.kind === "graphics" ? "Graphics" : "—");
+      setText(row.cells.mem, r.memory_bytes != null ? formatBytes(r.memory_bytes) : r.gpu_percent != null ? `${r.gpu_percent.toFixed(1)}%` : "—");
       return;
     }
     setText(row.cells.pid, String(r._application ? r.process_count : r.pid));
@@ -1447,8 +1452,10 @@
         const meta = await window.oriel.invoke("get_meta");
         if (meta) {
           if (meta.os === "windows") useWindowsWording();
-          setClass($("view-gpu"), "hidden", meta.os !== "linux");
-          if (meta.os !== "linux") { unavailable.add("gpu"); applySettings(); }
+          const hasGpu = meta.os === "linux" || meta.os === "macos";
+          if (meta.os === "macos") { gpuAmount = "GPU %"; setText($("gpu-amount"), gpuAmount); }
+          setClass($("view-gpu"), "hidden", !hasGpu);
+          if (!hasGpu) { unavailable.add("gpu"); applySettings(); }
           elEngineBadge.textContent = meta.native_ui ? "native_ui" : "WebView";
           if (!meta.native_ui) {
             elEngineBadge.className = "badge badge-secondary";

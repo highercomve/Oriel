@@ -179,7 +179,7 @@
           <text font-size="11" color="#8b949e" grow="1" basis="0" min-width="0">Program</text>
           <text font-size="11" color="#8b949e" width="180" shrink="0">GPU</text>
           <text font-size="11" color="#8b949e" width="122" shrink="0">Type</text>
-          <text font-size="11" color="#8b949e" width="90" shrink="0">VRAM</text>
+          <text id="gpu-amount" font-size="11" color="#8b949e" width="90" shrink="0">VRAM</text>
           <view width="142" shrink="0" />
         </row>
         <text id="gpu-process-empty" display="none" padding="12,16,12,16" font-size="12" color="#8b949e">Waiting for GPU process data…</text>
