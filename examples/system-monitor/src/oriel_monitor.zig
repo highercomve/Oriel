@@ -589,12 +589,16 @@ fn render_gpu_rows(e: *ui.Engine) !void {
     var ids: [row_capacity]i64 = undefined;
     for (s.selected_gpu[window.start..][0..window.count], 0..) |row, i| {
         const p = row.process;
+        const command = if (p.command.len > 0) p.command else if (p.executable.len > 0) p.executable else "Command line unavailable";
+        // Leave room in the native view's property budget for both text and tooltip.
+        var command_end = @min(command.len, 16 * 1024);
+        while (command_end < command.len and command[command_end] & 0xc0 == 0x80) command_end -= 1;
         var pid: [10]u8 = undefined;
         var amount: [40]u8 = undefined;
         const bindings = [_]ui.Binding{
             .{ .name = "pid", .value = try std.fmt.bufPrint(&pid, "{d}", .{p.pid}) },
             .{ .name = "name", .value = if (p.name.len > 0) p.name else "Unknown process" },
-            .{ .name = "path", .value = if (p.executable.len > 0) p.executable else "Executable path unavailable" },
+            .{ .name = "command", .value = command[0..command_end] },
             .{ .name = "path_tip", .value = if (p.executable.len == 0) "Executable path unavailable" else p.executable },
             .{ .name = "adapter", .value = row.gpu.name },
             .{ .name = "address", .value = row.gpu.id },
@@ -697,7 +701,7 @@ fn view_labels(e: *ui.Engine) !void {
     try text(e, sid("proc-hint"), if (s.gpu_view) "One row per process and reporting GPU" else if (apps) "Summed RSS includes shared pages" else if (builtin.os.tag == .windows) "Close asks one process's windows to close (confirmed first)" else "Terminate sends SIGTERM to one process (confirmed first)");
     try text(e, sid("view-description"), if (s.gpu_view) "Graphics and compute processes reported by the driver." else if (apps) "Combined CPU and summed RSS for each app, including helpers." else if (s.application_id != 0) "App process tree · Sort applies to siblings · Applications returns to the overview." else "All individual processes, including background programs.");
     var search = e.tree.get(sid("search")).?.props;
-    const placeholder = if (s.gpu_view) "Filter by name, path, GPU or PID…" else if (apps) "Filter by application or user…" else "Filter by name, user, command or pid…";
+    const placeholder = if (s.gpu_view) "Filter by name, command, path, GPU or PID…" else if (apps) "Filter by application or user…" else "Filter by name, user, command or pid…";
     // Updating an input's native props resets its selection. Leave it alone
     // during samples and typing; only a view change needs a new placeholder.
     if (!std.mem.eql(u8, search.ph orelse "", placeholder)) {
@@ -1050,7 +1054,11 @@ fn gpu_process_click(e: *ui.Engine, id: i64) !bool {
     if (index >= window.count) return true;
     const p = s.selected_gpu[window.start + index].process;
     if (!want_path) {
-        try request_copy_command(e, p.pid, false);
+        if (p.command.len != 0) {
+            try copy(e, p.command, "command line");
+        } else {
+            try action_feedback(e, "Command line unavailable; nothing copied.", false);
+        }
     } else if (p.executable.len != 0) {
         try copy(e, p.executable, "executable path");
     } else {

@@ -113,8 +113,8 @@ aren't updated or drawn.
   separately; reported APU power can include the CPU. Unsupported readings
   are omitted or shown as `—`, not zero.
 - **GPU processes** (Linux): a tab beside **Applications** and **All processes**.
-  Lists driver-reported processes with PID, name, executable path, adapter,
-  graphics/compute type and VRAM usage. Filter by name, path, PID or adapter;
+  Lists driver-reported processes with PID, name, command line, adapter,
+  graphics/compute type and VRAM usage. Filter by name, command, path, PID or adapter;
   sort by VRAM, PID or name. Copy the full path or command line when available.
   This tab is read-only and currently uses NVIDIA NVML. Turn
   off **Graphics** in Settings and leave the tab to skip GPU polling.

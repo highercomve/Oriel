@@ -429,6 +429,12 @@ pub const Sampler = struct {
             if (s.gpu_sampler == null) s.gpu_sampler = try gpu.Sampler.init(io);
             break :blk try s.gpu_sampler.?.sample(io, arena, procs.items, include_gpu_processes);
         } else &.{};
+        for (gpus) |adapter| {
+            const processes = adapter.processes orelse continue;
+            for (processes) |*process| {
+                process.command = try s.readCommandLine(io, arena, process.pid);
+            }
+        }
 
         const t1 = Io.Clock.Timestamp.now(io, .awake);
         return .{
@@ -880,15 +886,46 @@ pub const Sampler = struct {
 
     /// A process's whole command line (empty when it's gone or has none).
     pub fn commandLine(s: *Sampler, io: Io, arena: std.mem.Allocator, pid: u32) []const u8 {
+        return s.readCommandLine(io, arena, pid) catch "";
+    }
+
+    fn readCommandLine(s: *Sampler, io: Io, arena: std.mem.Allocator, pid: u32) ![]const u8 {
         const dir = s.proc_dir orelse return "";
         var path_buf: [32]u8 = undefined;
-        const path = std.fmt.bufPrint(&path_buf, "{d}/cmdline", .{pid}) catch return "";
-        const raw = dir.readFile(io, path, s.buf) catch return "";
-        const out = arena.dupe(u8, std.mem.trimEnd(u8, raw, "\x00 ")) catch return "";
-        for (out) |*c| if (c.* == 0) {
+        const path = std.fmt.bufPrint(&path_buf, "{d}/cmdline", .{pid}) catch unreachable;
+        const file = dir.openFile(io, path, .{}) catch |err| switch (err) {
+            error.FileNotFound, error.AccessDenied, error.PermissionDenied => return "",
+            else => return err,
+        };
+        defer file.close(io);
+
+        // Procfs reports a size of zero. Read directly instead of using the
+        // allocating writer's size-based file transfer.
+        var reader = file.reader(io, &.{});
+        reader.mode = .positional_simple;
+        const raw = reader.interface.allocRemaining(arena, .unlimited) catch |err| switch (err) {
+            error.ReadFailed => switch (reader.err.?) {
+                error.AccessDenied => return "",
+                else => |read_err| return read_err,
+            },
+            else => return err,
+        };
+        const command = raw[0..std.mem.trimEnd(u8, raw, "\x00 ").len];
+        for (command) |*c| if (c.* == 0) {
             c.* = ' ';
         };
-        return out;
+        // Linux arguments can contain arbitrary bytes. Keep the command a JSON string.
+        var offset: usize = 0;
+        while (offset < command.len) {
+            const len = std.unicode.utf8ByteSequenceLength(command[offset]) catch 0;
+            if (len > 0 and len <= command.len - offset and !std.meta.isError(std.unicode.utf8Decode(command[offset..][0..len]))) {
+                offset += len;
+            } else {
+                command[offset] = '?';
+                offset += 1;
+            }
+        }
+        return command;
     }
 
     /// A process's display name, command line and user, read from /proc.
@@ -999,6 +1036,20 @@ pub fn systemInfo(io: Io, arena: std.mem.Allocator, cpu_model: []const u8, threa
         .cpu_model = cpu_model,
         .threads = threads,
     };
+}
+
+test "reads a live procfs command line despite its reported size of zero" {
+    if (!is_linux) return error.SkipZigTest;
+    const io = std.testing.io;
+    const gpa = std.testing.allocator;
+    var s = Sampler.init(gpa, null);
+    defer s.deinit(io);
+    s.proc_dir = try Io.Dir.cwd().openDir(io, "/proc", .{});
+
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const command = try s.readCommandLine(io, arena.allocator(), @intCast(linux.getpid()));
+    try std.testing.expect(command.len > 0);
 }
 
 test "sampler: 50 samples" {

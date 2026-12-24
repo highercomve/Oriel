@@ -165,6 +165,7 @@ pub fn select_gpu_processes(gpus: []const tm.GpuSample, filter: []const u8, orde
 
 fn gpu_process_matches(process: tm.GpuProcess, filter: []const u8) bool {
     if (std.ascii.indexOfIgnoreCase(process.name, filter) != null or std.ascii.indexOfIgnoreCase(process.executable, filter) != null) return true;
+    if (std.ascii.indexOfIgnoreCase(process.command, filter) != null) return true;
     var buf: [10]u8 = undefined;
     const pid = std.fmt.bufPrint(&buf, "{d}", .{process.pid}) catch unreachable;
     return std.mem.startsWith(u8, pid, filter);
@@ -313,7 +314,7 @@ test "GPU histories stay with each device and unavailable data makes gaps" {
 
 test "GPU processes retain device identity and sort unknown VRAM after real values" {
     var first = [_]tm.GpuProcess{
-        .{ .pid = 17, .name = "Renderer", .executable = "/opt/studio/bin/renderer", .memory_bytes = 64, .kind = .graphics },
+        .{ .pid = 17, .name = "Renderer", .executable = "/opt/studio/bin/renderer", .command = "renderer --mode=studio", .memory_bytes = 64, .kind = .graphics },
         .{ .pid = 19, .name = "Worker", .memory_bytes = null, .kind = .compute },
     };
     var second = [_]tm.GpuProcess{.{ .pid = 17, .name = "Renderer", .memory_bytes = 0, .kind = .both }};
@@ -333,6 +334,8 @@ test "GPU processes retain device identity and sort unknown VRAM after real valu
     try std.testing.expectEqualStrings("GPU B", out[0].gpu.name);
     try std.testing.expectEqual(@as(usize, 1), select_gpu_processes(&gpus, "/OPT/STUDIO", .{ .field = .name }, &out).len);
     try std.testing.expectEqualStrings("/opt/studio/bin/renderer", out[0].process.executable);
+    try std.testing.expectEqual(@as(usize, 1), select_gpu_processes(&gpus, "--MODE=STUDIO", .{ .field = .name }, &out).len);
+    try std.testing.expectEqualStrings("GPU A", out[0].gpu.name);
 }
 
 test "selection filters before stable deterministic sorting" {

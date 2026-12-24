@@ -1407,9 +1407,9 @@ canvas {
 .application-view .col-actions { width:170px; }
 .application-view .row-btn { white-space:nowrap; flex-shrink:0; }
 
-.gpu-path, .gpu-copy-action { display: none; }
+.gpu-command, .gpu-copy-action { display: none; }
 .gpu-view .col-cpu, .gpu-view .col-threads, .gpu-view .col-cmd, .gpu-view .cpu-row-action { display: none; }
-.gpu-view .gpu-path, .gpu-view .gpu-copy-action { display: block; }
+.gpu-view .gpu-command, .gpu-view .gpu-copy-action { display: block; }
 .gpu-view .col-pid { width: 74px; }
 .gpu-view .col-name { flex: 1; width: auto; line-height: 14px; }
 .gpu-view .col-user { display: block; width: 200px; padding-right: 12px; }
@@ -1417,7 +1417,7 @@ canvas {
 .gpu-view .col-mem { width: 90px; }
 .gpu-view .col-actions { width: 148px; }
 .gpu-view .table-row .col-mem { color: #58a6ff; }
-.gpu-path { color: var(--text-muted); font: 10px/13px var(--font-mono); overflow: hidden; text-overflow: ellipsis; }
+.gpu-command { color: var(--text-muted); font: 10px/13px var(--font-mono); overflow: hidden; text-overflow: ellipsis; }
 .gpu-copy-action { white-space: nowrap; }
 @media (max-width: 750px) {
   .gpu-view .col-pid { width: 57px; }

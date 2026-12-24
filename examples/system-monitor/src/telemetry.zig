@@ -119,6 +119,7 @@ pub const GpuMemory = struct {
 pub const GpuProcess = struct {
     pid: u32,
     name: []const u8 = "",
+    command: []const u8 = "",
     /// Absolute executable path from the OS; empty when it could not be read.
     executable: []const u8 = "",
     memory_bytes: ?u64,

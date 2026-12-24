@@ -743,7 +743,7 @@
     for (const gpu of adapters) {
       const matchesAdapter = gpu.name.toLowerCase().includes(q) || gpu.id.toLowerCase().includes(q);
       for (const proc of gpu.processes) {
-        if (matchesAdapter || proc.name.toLowerCase().includes(q) || proc.executable?.toLowerCase().includes(q) || String(proc.pid).startsWith(q)) {
+        if (matchesAdapter || proc.name.toLowerCase().includes(q) || proc.executable?.toLowerCase().includes(q) || proc.command?.toLowerCase().includes(q) || String(proc.pid).startsWith(q)) {
           rows.push({ ...proc, _gpu: gpu });
         }
       }
@@ -845,7 +845,7 @@
     }
     setText($("table-hint"), gpuView ? "One row per process and reporting GPU" : apps ? "Summed RSS includes shared pages" : "Process actions affect one process (confirmed first)");
     setText($("view-description"), gpuView ? "Graphics and compute processes reported by the driver." : apps ? "Combined CPU and summed RSS, including helpers." : applicationId === "0" ? "All individual processes, including background programs." : "App process tree · Sort applies to siblings.");
-    const placeholder = gpuView ? "Filter by name, path, GPU or PID…" : apps ? "Filter by application or user…" : "Filter by name, user, command or pid…";
+    const placeholder = gpuView ? "Filter by name, command, path, GPU or PID…" : apps ? "Filter by application or user…" : "Filter by name, user, command or pid…";
     if (elSearchInput.placeholder !== placeholder) elSearchInput.placeholder = placeholder;
   }
 
@@ -946,7 +946,7 @@
     if (r._gpu) {
       setText(row.cells.pid, String(r.pid));
       setText(row.nameText, r.name || "Unknown process");
-      setText(row.pathText, r.executable || "Executable path unavailable");
+      setText(row.commandText, r.command || r.executable || "Command line unavailable");
       setText(row.cells.user, `${r._gpu.name} · ${r._gpu.id}`);
       setText(row.cells.state, r.kind === "both" ? "Graphics + compute" : r.kind === "compute" ? "Compute" : "Graphics");
       setText(row.cells.mem, r.memory_bytes == null ? "—" : formatBytes(r.memory_bytes));
@@ -980,7 +980,7 @@
     // sample: an attribute change restyles its element.
     row.el.onmouseenter = () => {
       if (!row.proc) return;
-      row.cells.name.title = row.proc.executable || row.proc.name || "";
+      row.cells.name.title = (row.proc._gpu && row.proc.command) || row.proc.executable || row.proc.name || "";
       row.cells.user.title = row.proc._gpu ? `${row.proc._gpu.name} · ${row.proc._gpu.id}` : "";
       if (row.proc._gpu) return;
       row.cells.cmd.title = row.proc.command || "";
@@ -994,9 +994,9 @@
     }
     row.nameText = document.createElement("span");
     row.nameText.className = "process-name-text";
-    row.pathText = document.createElement("span");
-    row.pathText.className = "gpu-path";
-    row.cells.name.append(row.nameText, row.pathText);
+    row.commandText = document.createElement("span");
+    row.commandText.className = "gpu-command";
+    row.cells.name.append(row.nameText, row.commandText);
     const elActions = document.createElement("div");
     elActions.className = "col-actions";
 
@@ -1036,12 +1036,9 @@
       if (p.executable) copyText(p.executable, "executable path");
       else setText(elFooterStatus, "Executable path unavailable; nothing copied.");
     });
-    const copyCommand = gpuCopy("Copy command", "Copy full command line", async (p) => {
-      try {
-        const command = await window.oriel.invoke("command_line", { pid: p.pid });
-        if (command) { await copyText(command, "command line"); return; }
-      } catch (_) {}
-      setText(elFooterStatus, "Command line unavailable; nothing copied.");
+    const copyCommand = gpuCopy("Copy command", "Copy full command line", (p) => {
+      if (p.command) copyText(p.command, "command line");
+      else setText(elFooterStatus, "Command line unavailable; nothing copied.");
     });
     elActions.append(row.btnKill, btnCopy, copyPath, copyCommand);
     row.el.appendChild(elActions);
