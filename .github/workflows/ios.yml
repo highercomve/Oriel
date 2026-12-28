@@ -58,6 +58,11 @@ jobs:
           zig build check -Dtarget=aarch64-ios-simulator -Dsql=false
       - name: Module availability per target
         run: scripts/test-availability.sh
+      # With an empty cache, GitHub often drops one of the downloads
+      # (HttpConnectionClosing). What did arrive is kept: ask again.
+      - name: Fetch the showcase's packages
+        working-directory: examples/showcase
+        run: for i in 1 2 3; do zig build --help > /dev/null && exit 0; sleep 5; done; exit 1
       - name: Type-check the showcase for macOS (dictation's Apple engine there)
         working-directory: examples/showcase
         run: zig build check
@@ -212,6 +217,11 @@ jobs:
           d="$HOME/.cache/zig-ci"; mkdir -p "$d"
           echo "ZIG_GLOBAL_CACHE_DIR=$d" >> "$GITHUB_ENV"
           echo "ZIG_LOCAL_CACHE_DIR=$d" >> "$GITHUB_ENV"
+      # With an empty cache, GitHub often drops one of the downloads
+      # (HttpConnectionClosing). What did arrive is kept: ask again.
+      - name: Fetch the showcase's packages
+        working-directory: examples/showcase
+        run: for i in 1 2 3; do zig build --help > /dev/null && exit 0; sleep 5; done; exit 1
       - name: Build the showcase for macOS (llama and whisper with Metal)
         working-directory: examples/showcase
         run: zig build --summary all
