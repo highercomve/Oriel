@@ -4,6 +4,8 @@ Notable changes in Oriel releases.
 
 ## [Unreleased]
 
+## [0.22.4] — 2026-12-28
+
 ### Fixed
 
 - Showcase on macOS: `--chat`, `--compare`, `--transcribe` and `--say` free
