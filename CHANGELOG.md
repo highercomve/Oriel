@@ -4,6 +4,14 @@ Notable changes in Oriel releases.
 
 ## [Unreleased]
 
+### Fixed
+
+- Showcase on macOS: `--chat`, `--compare`, `--transcribe` and `--say` free
+  their models before they exit. `--chat` crashed there, after its answers.
+  Apps that run through `oriel.main` were never affected.
+- The `oriel` command and the native renderer's view export no longer leak
+  when they run out of memory while listing files or adding a view.
+
 ## [0.22.3] — 2026-12-28
 
 ### Added

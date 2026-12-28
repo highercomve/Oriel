@@ -468,7 +468,16 @@ fn onDeepLink(url: []const u8) void {
     if (oriel.App.getWindow("main")) |w| w.show();
 }
 
+/// The headless checks never get to `App.run`, which frees the models. On
+/// macOS llama.cpp aborts at exit if one is still on the GPU.
+fn freeModels() void {
+    tts.deinit();
+    dictation.deinit();
+    chat.deinit();
+}
+
 fn headlessChat(gpa: std.mem.Allocator, message: []const u8) !u8 {
+    defer freeModels();
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
@@ -496,6 +505,7 @@ fn headlessDownload(model: []const u8) !u8 {
 /// Compare's measurement, as the Chat tab runs it: the GPU (if any) and the
 /// CPU on the same prompt, and which one `.auto` uses from then on.
 fn headlessCompare(model: []const u8) !u8 {
+    defer freeModels();
     const r = try chat.compare(.{ .model = model });
     if (r.gpu) |g| std.debug.print("GPU: {d:.1} tok/s ({d} tokens, prompt {d} ms)\n", .{ g.tokens_per_s, g.tokens, g.prompt_ms }) else std.debug.print("GPU: none\n", .{});
     std.debug.print("CPU: {d:.1} tok/s ({d} tokens, prompt {d} ms)\nauto uses: {s}\n", .{ r.cpu.tokens_per_s, r.cpu.tokens, r.cpu.prompt_ms, r.faster });
@@ -503,6 +513,7 @@ fn headlessCompare(model: []const u8) !u8 {
 }
 
 fn headlessTranscribe(gpa: std.mem.Allocator, path: []const u8) !u8 {
+    defer freeModels();
     const t = try dictation.transcribeFile(gpa, path, .{});
     defer gpa.free(t.text);
     std.debug.print("{s}\n[{s} on {s}: {d:.1} s of audio in {d} ms]\n", .{ std.mem.trim(u8, t.text, " \n"), t.model, t.backend, t.audio_s, t.transcribe_ms });
@@ -512,6 +523,7 @@ fn headlessTranscribe(gpa: std.mem.Allocator, path: []const u8) !u8 {
 /// The Speak tab's defaults on `text`: the voice and language guessed, the
 /// model and voice must be on the device (`--tts-download`).
 fn headlessSay(gpa: std.mem.Allocator, text: []const u8) !u8 {
+    defer freeModels();
     const r = tts.speak(gpa, text, .{}) catch |err| {
         switch (err) {
             error.NoModel => std.debug.print("No Kokoro model in {s}: --tts-download {s}\n", .{ tts.status().models_dir, tts.models[0].id }),
