@@ -458,6 +458,17 @@ pub fn build(b: *std.Build) void {
         .exclude = &.{ "examples", "site", "assets", "android", "zig-pkg", "public" },
     });
 
+    // zig-out/atlas: imports, API, duplication and memory mistakes, found by
+    // reading the source. Only for work on Oriel itself.
+    if (b.pkg_hash.len == 0) if (b.lazyImport(@This(), "zigatlas")) |atlas| {
+        _ = atlas.addAtlasStep(b, .{
+            .name = "oriel",
+            .roots = &.{ "src", "cli", "tools", "build" },
+            // Placeholders in there: no Zig until `oriel init` fills them in.
+            .exclude = &.{"cli/templates"},
+        });
+    };
+
     const test_step = b.step("test", "Run unit tests");
     if (runs_tests) {
         const run_tests = b.addRunArtifact(tests);
