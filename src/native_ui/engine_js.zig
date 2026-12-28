@@ -846,7 +846,9 @@ pub const Engine = struct {
             if (std.mem.eql(u8, v.name, a.name)) break v;
         } else blk: {
             const v = try e.gpa.create(ExportView);
+            errdefer e.gpa.destroy(v);
             v.* = .{ .name = try e.gpa.dupe(u8, a.name) };
+            errdefer e.gpa.free(v.name);
             try e.exports.append(e.gpa, v);
             break :blk v;
         };

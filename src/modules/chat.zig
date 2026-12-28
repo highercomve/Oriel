@@ -187,6 +187,8 @@ pub fn init(app_io: std.Io, app_gpa: std.mem.Allocator, dir: []const u8) void {
 /// Free the loaded model. `App.run` calls it once its commands have
 /// finished, while this run's Io and allocator still live; safe twice or
 /// without `init`.
+/// A program that never gets to `App.run` calls it itself before it exits: on
+/// macOS llama.cpp aborts if a model is still on the GPU then.
 pub fn deinit() void {
     if (!ever_init.load(.acquire)) return;
     reply_mutex.lockUncancelable(io);

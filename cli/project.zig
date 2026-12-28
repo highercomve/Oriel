@@ -496,6 +496,7 @@ pub fn findBuiltArtifacts(gpa: std.mem.Allocator, io: std.Io, root: []const u8) 
             has_non_dev = true;
         }
         const rel_path = try std.fs.path.join(gpa, &.{ "zig-out", "bin", name });
+        errdefer gpa.free(rel_path);
         try list.append(gpa, rel_path);
     }
 
@@ -543,6 +544,7 @@ pub fn findPackageArtifacts(gpa: std.mem.Allocator, io: std.Io, root: []const u8
     while (try it.next(io)) |entry| {
         if (std.mem.startsWith(u8, entry.name, ".")) continue;
         const rel_path = try std.fs.path.join(gpa, &.{ "zig-out", "package", entry.name });
+        errdefer gpa.free(rel_path);
         try list.append(gpa, rel_path);
     }
 
@@ -848,6 +850,17 @@ test "output-path listing" {
     }
     try std.testing.expectEqual(@as(usize, 2), pkgs.len);
     try std.testing.expectEqualStrings("zig-out" ++ sep ++ "package" ++ sep ++ "my-app.deb", pkgs[0]);
+
+    const Lists = struct {
+        fn both(a: std.mem.Allocator, test_io: std.Io, dir: []const u8) !void {
+            inline for (.{ findBuiltArtifacts, findPackageArtifacts }) |find| {
+                const paths = try find(a, test_io, dir);
+                for (paths) |p| a.free(p);
+                a.free(paths);
+            }
+        }
+    };
+    try std.testing.checkAllAllocationFailures(gpa, Lists.both, .{ io, root });
     try std.testing.expectEqualStrings("zig-out" ++ sep ++ "package" ++ sep ++ "my-app.rpm", pkgs[1]);
 }
 
