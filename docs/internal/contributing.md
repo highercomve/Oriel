@@ -125,8 +125,9 @@ See [docs/windows-testing.md](windows-testing.md) for setup details, Proton dete
 
 `zig build atlas` writes `zig-out/atlas/ATLAS.md`: imports, duplication, long
 functions, and allocations that leak if a later line fails
-([zigatlas](https://github.com/highercomve/zigatlas)). It can't see that a
-plain `Allocator` parameter is an arena, so check a finding before fixing it.
+([zigatlas](https://github.com/highercomve/zigatlas)). It knows a plain
+`Allocator` parameter is an arena only when it sees that every caller passes
+one, so check a finding before fixing it.
 
 ### Zigward leak checks
 

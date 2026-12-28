@@ -4,6 +4,11 @@ Notable changes in Oriel releases.
 
 ## [Unreleased]
 
+### Changed
+
+- [zigward](https://github.com/highercomve/zigward) 0.2.1 (was 0.2.0). Its
+  allocator is the same.
+
 ## [0.22.4] — 2026-12-28
 
 ### Fixed
