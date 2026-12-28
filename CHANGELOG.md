@@ -4,6 +4,23 @@ Notable changes in Oriel releases.
 
 ## [Unreleased]
 
+## [0.22.3] — 2026-12-28
+
+### Added
+
+- `zig build atlas`, for work on Oriel itself: maps the code and looks for
+  duplication and memory mistakes, with
+  [zigatlas](https://github.com/highercomve/zigatlas) 0.2.0. Apps don't fetch
+  it.
+
+### Changed
+
+- [zigward](https://github.com/highercomve/zigward) 0.2.0 (was 0.1.1), the
+  allocator behind `oriel.gpa`. It also refuses a resize after the free, a
+  free with the length from before a resize and two threads freeing the same
+  memory at once, and it finds writes to freed memory of 32 to 960 KiB. An
+  app that did one of these unnoticed now stops there.
+
 ## [0.22.2] — 2026-12-24
 
 ### Added

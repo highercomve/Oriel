@@ -1,6 +1,6 @@
 .{
     .name = .oriel,
-    .version = "0.22.2",
+    .version = "0.22.3",
     .fingerprint = 0x7fe3da8e54e532b,
     .minimum_zig_version = "0.16.0",
     .dependencies = .{
@@ -12,8 +12,8 @@
         },
         // The allocator behind oriel.gpa (src/core/heap.zig, -Dchecked_heap).
         .zigward = .{
-            .url = "git+https://github.com/highercomve/zigward?ref=v0.1.1#250eafa0fc5861fdd0b84e18f18a4f700261c0e1",
-            .hash = "zigward-0.1.1-IGAKLeahAQDAIp9Ubnmbx-CZrBbSAped4ijuidYRlxwN",
+            .url = "git+https://github.com/highercomve/zigward?ref=v0.2.0#fdde150fdbfce3162a248fc32a4932b513649895",
+            .hash = "zigward-0.2.0-IGAKLQSdAgBfpP6cDCWxlc2wQvMp1X6C4pkOKqcRQLpV",
             .lazy = true,
         },
         // zig-gobject v0.3.2 prebuilt bindings (GNOME 50: GTK 4, WebKit 6, JSC 6, Soup 3).
@@ -103,6 +103,12 @@
         .espeak_ng = .{
             .url = "https://github.com/espeak-ng/espeak-ng/archive/refs/tags/1.52.0.tar.gz",
             .hash = "N-V-__8AACwimgOHy4hKeXBdrIu-hBGDy6Bmw5NjWwB6tEkc",
+            .lazy = true,
+        },
+        // `zig build atlas`, for work on Oriel itself: apps never fetch it.
+        .zigatlas = .{
+            .url = "git+https://github.com/highercomve/zigatlas?ref=v0.2.0#0760ca2051f0ffb5f72b80e9f9eb31fee2aa7976",
+            .hash = "zigatlas-0.2.0-zbV5q4jBAwDLacL9KRwXUZLt5hYwVGe1SnSyC03aFpxk",
             .lazy = true,
         },
     },

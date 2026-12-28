@@ -121,6 +121,13 @@ timeout 180 scripts/wine.sh run .wine-test/smoke/bin/oriel-smoke.exe --auto-quit
 
 See [docs/windows-testing.md](windows-testing.md) for setup details, Proton detection, and known Wine limitations.
 
+### Code map and memory mistakes
+
+`zig build atlas` writes `zig-out/atlas/ATLAS.md`: imports, duplication, long
+functions, and allocations that leak if a later line fails
+([zigatlas](https://github.com/highercomve/zigatlas)). It can't see that a
+plain `Allocator` parameter is an arena, so check a finding before fixing it.
+
 ### Zigward leak checks
 
 From `examples/system-monitor`, use the same command as CI:
