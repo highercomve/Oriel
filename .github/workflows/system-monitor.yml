@@ -1,44 +1,5 @@
-# The system-monitor example (examples/system-monitor) on each OS it
-# supports: its sampler's test run natively (one full sample printed, so a
-# run's log shows what Linux, Windows and macOS report), the app built
-# with the Oriel renderer (the default: the packages and the update files)
-# and the native one (its update files), and its packages, attached to the
-# run as artifacts for testing distribution:
-#
-#   Linux    .deb, .rpm, .AppImage (x86_64)
-#   Windows  NSIS setup.exe, and the bare .exe in a zip (x86_64)
-#   macOS    .dmg with the .app (arm64; unsigned: right-click > Open)
-#
-# Run by hand (Actions > System monitor > Run workflow), or on a push that
-# touches the example, a renderer or the terminal presenter. On a v* tag the
-# packages are also attached to that tag's GitHub release (the attach job).
-#
-# The terminal presenter (the `tui` job): the app built with -Dtui=true
-# (docs/terminal-presenter.md) in ReleaseFast, run by scripts/
-# test-terminal-presenter.py in pseudoterminals (start, quit, signals,
-# backpressure, click, terminal restoration), and type-checked for Windows
-# and macOS. On release tags the attach job bundles the Linux TUI and AppImage.
-name: System monitor
-
-on:
-  workflow_dispatch:
-  push:
-    paths:
-      - "examples/system-monitor/**"
-      - "examples/breakout/**"
-      - "src/native_ui/**"
-      - "src/core/**"
-      - "src/platform/platform.zig"
-      - "src/platform/terminal/**"
-      - "src/oriel.zig"
-      - "build.zig"
-      - "build.zig.zon"
-      - "scripts/test-terminal-presenter.py"
-      - "scripts/tui-setup-failure-fixture/**"
-      - ".github/workflows/system-monitor.yml"
-
-permissions:
-  contents: read
+name: Recover System Monitor packaging for v0.23.3
+on: workflow_dispatch
 
 env:
   ZIG_VERSION: 0.16.0
@@ -48,252 +9,22 @@ env:
     libxtst libx11 dbus ttf-dejavu squashfs-tools desktop-file-utils go
 
 jobs:
-  linux:
-    runs-on: ubuntu-latest
-    container: ghcr.io/archlinux/archlinux:latest
-    defaults:
-      run:
-        working-directory: examples/system-monitor
-    steps:
-      - name: System packages
-        working-directory: /
-        run: pacman -Syu --noconfirm --needed $ARCH_PACKAGES
-      - uses: actions/checkout@v4
-      - uses: mlugg/setup-zig@v2
-        with:
-          version: ${{ env.ZIG_VERSION }}
-      - name: nfpm (for .deb and .rpm)
-        run: |
-          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest
-          echo "$HOME/go/bin" >> "$GITHUB_PATH"
-      - name: Sampler test (one full sample)
-        # Zig's own glibc: the container's crt files can be newer than its linker reads.
-        run: zig test src/sampler_linux.zig -lc -target x86_64-linux-gnu -OReleaseSafe
-      - name: Model tests and Zigward sampler leak check
-        run: zig build test -Dheap_leak_check -Doptimize=ReleaseSafe
-      - name: Native renderer build (for its update files)
-        run: zig build -Drenderer=native -Doptimize=ReleaseSafe -p zig-out-native --summary all
-      - name: Build (the Oriel renderer, the default)
-        run: zig build -Drenderer=oriel -Doptimize=ReleaseSafe --summary all
-      - name: Packages (.deb, .rpm, .AppImage)
-        run: zig build package-deb package-rpm package-appimage -Drenderer=oriel -Doptimize=ReleaseSafe
-      - run: ls -la zig-out/package
-      # What "Check for updates" installs, named by its manifest target
-      # (src/updates.zig): each renderer's executable, and the AppImage.
-      - name: Update files
-        run: |
-          mkdir -p zig-out/update
-          gzip -9c zig-out/bin/oriel-system-monitor > zig-out/update/x86_64-linux-oriel.gz
-          gzip -9c zig-out-native/bin/oriel-system-monitor > zig-out/update/x86_64-linux-native.gz
-          cp zig-out/package/*.AppImage zig-out/update/x86_64-linux-appimage-oriel.AppImage
-          ls -la zig-out/update
-      - uses: actions/upload-artifact@v4
-        with:
-          name: system-monitor-linux-x86_64
-          path: |
-            examples/system-monitor/zig-out/package/*.deb
-            examples/system-monitor/zig-out/package/*.rpm
-            examples/system-monitor/zig-out/package/*.AppImage
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        with:
-          name: system-monitor-update-linux
-          path: examples/system-monitor/zig-out/update/*
-          if-no-files-found: error
-
-  # The terminal presenter, from the same source as the packages: the
-  # ReleaseFast build the docs tell people to run, then the PTY script.
-  # python is not in the Arch container's base system. The script's own
-  # timeouts add up to well under the limit.
-  tui:
-    runs-on: ubuntu-latest
-    container: ghcr.io/archlinux/archlinux:latest
-    defaults:
-      run:
-        working-directory: examples/system-monitor
-    steps:
-      - name: System packages
-        working-directory: /
-        run: pacman -Syu --noconfirm --needed $ARCH_PACKAGES python util-linux
-      - uses: actions/checkout@v4
-      - uses: mlugg/setup-zig@v2
-        with:
-          version: ${{ env.ZIG_VERSION }}
-      - name: Terminal presenter unit tests
-        working-directory: .
-        run: zig build test -Dtui=true --summary all
-      - name: Windows console rollback and ownership (mock)
-        working-directory: .
-        run: |
-          work=$(mktemp -d)
-          trap 'rm -rf -- "$work"' EXIT
-          fixtures=src/platform/terminal/testdata
-          zig cc -std=gnu11 -Wall -Wextra -Werror -pthread -I "$fixtures" "$fixtures/windows_console_test.c" -o "$work/console-test"
-          timeout 10 "$work/console-test"
-      - name: Terminal presenter build (ReleaseFast)
-        run: zig build -Dtui=true -Doptimize=ReleaseFast --summary all
-      - name: Monitor model and terminal view tests
-        run: zig build test -Dtui=true -Doptimize=ReleaseFast --summary all
-      - name: Breakout build (ReleaseFast)
-        working-directory: examples/breakout
-        run: zig build -Dtui=true -Doptimize=ReleaseFast --summary all
-      - name: Terminal setup failure fixture build (ReleaseFast)
-        working-directory: scripts/tui-setup-failure-fixture
-        run: zig build -Doptimize=ReleaseFast --summary all
-      - name: Terminal presenter tests (pseudoterminals)
-        timeout-minutes: 5
-        run: |
-          work=$(mktemp -d)
-          trap 'rm -rf -- "$work"' EXIT
-          zig cc -std=gnu11 -fPIC -shared -Wall -Wextra -Werror ../../src/platform/terminal/testdata/reporter_probe.c -o "$work/reporter-probe.so"
-          install -m 755 zig-out/bin/oriel-system-monitor "$work/monitor"
-          install -m 755 ../breakout/zig-out/bin/oriel-breakout "$work/breakout"
-          install -m 755 ../../scripts/tui-setup-failure-fixture/zig-out/bin/oriel-tui-setup-failure-fixture "$work/failure-fixture"
-          install -m 644 ../../scripts/test-terminal-presenter.py "$work/test-terminal-presenter.py"
-          cd "$work"
-          set -- python3 "$work/test-terminal-presenter.py" "$work/monitor" --breakout "$work/breakout" --failure-fixture "$work/failure-fixture" --reporter-probe "$work/reporter-probe.so"
-          if [ "$(id -u)" -eq 0 ]; then
-            chmod 755 "$work"
-            install -d -m 700 -o 65534 -g 65534 "$work/home"
-            HOME="$work/home" TMPDIR="$work/home" timeout 240 setpriv --reuid 65534 --regid 65534 --clear-groups -- "$@"
-          else
-            timeout 240 "$@"
-          fi
-      - uses: actions/upload-artifact@v4
-        if: startsWith(github.ref, 'refs/tags/v')
-        with:
-          name: system-monitor-tui-linux-x86_64
-          path: examples/system-monitor/zig-out/bin/oriel-system-monitor
-          if-no-files-found: error
-      # As release.yml's macOS checks: no SDK needed for a type-check.
-      - name: Type-check Windows and macOS
-        run: |
-          zig build check -Dtui=true -Dtarget=x86_64-windows
-          zig build check -Dtui=true -Dtarget=x86_64-macos
-
-  windows:
-    runs-on: windows-latest
-    defaults:
-      run:
-        working-directory: examples/system-monitor
-    steps:
-      - uses: actions/checkout@v4
-      - uses: mlugg/setup-zig@v2
-        with:
-          version: ${{ env.ZIG_VERSION }}
-      - name: NSIS
-        shell: pwsh
-        run: |
-          if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis -y --no-progress }
-      - name: Sampler test (one full sample)
-        run: zig test src/sampler_windows.zig -OReleaseSafe
-      - name: Model tests and Zigward sampler leak check
-        run: zig build test -Dheap_leak_check -Doptimize=ReleaseSafe
-      - name: Native renderer build (for its update files)
-        run: zig build -Drenderer=native -Doptimize=ReleaseSafe -p zig-out-native --summary all
-      - name: Build (the Oriel renderer, the default)
-        run: zig build -Drenderer=oriel -Doptimize=ReleaseSafe --summary all
-      - name: Installer (setup.exe) and portable zip
-        shell: pwsh
-        run: |
-          zig build package-nsis -Drenderer=oriel -Doptimize=ReleaseSafe
-          Compress-Archive -Path zig-out/bin/* -DestinationPath zig-out/package/oriel-system-monitor-windows-x86_64.zip -Force
-          Get-ChildItem zig-out/package
-      - name: Update files
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force zig-out/update | Out-Null
-          Copy-Item zig-out/bin/oriel-system-monitor.exe zig-out/update/x86_64-windows-oriel.exe
-          Copy-Item zig-out-native/bin/oriel-system-monitor.exe zig-out/update/x86_64-windows-native.exe
-          Get-ChildItem zig-out/update
-      - uses: actions/upload-artifact@v4
-        with:
-          name: system-monitor-windows-x86_64
-          path: |
-            examples/system-monitor/zig-out/package/*.exe
-            examples/system-monitor/zig-out/package/*.zip
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        with:
-          name: system-monitor-update-windows
-          path: examples/system-monitor/zig-out/update/*
-          if-no-files-found: error
-
-  macos:
-    runs-on: [self-hosted, m1-pantacor]
-    defaults:
-      run:
-        working-directory: examples/system-monitor
-    steps:
-      - uses: actions/checkout@v4
-      - uses: mlugg/setup-zig@v2
-        with:
-          version: ${{ env.ZIG_VERSION }}
-          use-cache: ${{ runner.environment != 'self-hosted' }}
-      # On the self-hosted Mac the Zig cache stays on its disk between runs
-      # (shared by every job), instead of a round trip through GitHub's cache.
-      - name: Zig cache (persistent on the self-hosted Mac)
-        if: runner.environment == 'self-hosted'
-        run: |
-          d="$HOME/.cache/zig-ci"; mkdir -p "$d"
-          echo "ZIG_GLOBAL_CACHE_DIR=$d" >> "$GITHUB_ENV"
-          echo "ZIG_LOCAL_CACHE_DIR=$d" >> "$GITHUB_ENV"
-      - name: Sampler test (one full sample)
-        run: zig test src/sampler_macos.zig -OReleaseSafe
-      - name: Model tests and Zigward sampler leak check
-        run: zig build test -Dheap_leak_check -Doptimize=ReleaseSafe
-      - name: Native renderer build (for its update files)
-        run: zig build -Drenderer=native -Doptimize=ReleaseSafe -p zig-out-native --summary all
-      - name: Build (the Oriel renderer, the default)
-        run: zig build -Drenderer=oriel -Doptimize=ReleaseSafe --summary all
-      - name: Disk image (.app in a .dmg, unsigned)
-        run: |
-          zig build package-dmg -Drenderer=oriel -Doptimize=ReleaseSafe
-          ls -la zig-out/package
-      # The .app as a tar (the updater swaps the whole bundle), and each
-      # renderer's executable for copies run outside a bundle.
-      - name: Update files
-        run: |
-          mkdir -p zig-out/update
-          app=$(find zig-out -maxdepth 4 -type d -name '*.app' | head -1)
-          if [ -z "$app" ]; then
-            mnt=$(mktemp -d)
-            hdiutil attach -nobrowse -readonly -mountpoint "$mnt" zig-out/package/*.dmg
-            mkdir -p zig-out/app && cp -R "$mnt"/*.app zig-out/app/
-            hdiutil detach "$mnt"
-            app=$(find zig-out/app -maxdepth 1 -type d -name '*.app' | head -1)
-          fi
-          COPYFILE_DISABLE=1 tar -czf zig-out/update/aarch64-macos-oriel.app.tar.gz -C "$(dirname "$app")" "$(basename "$app")"
-          gzip -9c zig-out/bin/oriel-system-monitor > zig-out/update/aarch64-macos-oriel-exe.gz
-          gzip -9c zig-out-native/bin/oriel-system-monitor > zig-out/update/aarch64-macos-native-exe.gz
-          ls -la zig-out/update
-      - uses: actions/upload-artifact@v4
-        with:
-          name: system-monitor-macos-arm64
-          path: examples/system-monitor/zig-out/package/*.dmg
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        with:
-          name: system-monitor-update-macos
-          path: examples/system-monitor/zig-out/update/*
-          if-no-files-found: error
-
-  # On a release tag: the packages, named by OS and arch, and their
-  # SYSTEM-MONITOR-SHA256SUMS, attached to that tag's GitHub release. The
-  # release workflow publishes it (~15 min, this one takes ~4): wait for it.
   attach:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, windows, macos, tui]
     runs-on: ubuntu-latest
     # Signing runs `zig build sign-update` in Oriel's build, whose
     # configuration needs the Linux job's packages (as release.yml).
     container: ghcr.io/archlinux/archlinux:latest
     permissions:
       contents: write
+      actions: read
+    env:
+      RELEASE_TAG: v0.23.3
     steps:
       - name: System packages
-        run: pacman -Syu --noconfirm --needed $ARCH_PACKAGES github-cli python
+        run: pacman -Syu --noconfirm --needed $ARCH_PACKAGES github-cli python diffutils
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
       - uses: mlugg/setup-zig@v2
         with:
           version: ${{ env.ZIG_VERSION }}
@@ -302,10 +33,12 @@ jobs:
       - name: The tag is the monitor's version
         run: |
           v=$(sed -n 's/^ *\.version = "\(.*\)",/\1/p' examples/system-monitor/build.zig.zon)
-          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "::error::examples/system-monitor/build.zig.zon is $v, the tag $GITHUB_REF_NAME: bump it with the release" >&2; exit 1; }
+          [ "v$v" = "$RELEASE_TAG" ] || { echo "::error::examples/system-monitor/build.zig.zon is $v, the tag $RELEASE_TAG: bump it with the release" >&2; exit 1; }
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
+          run-id: 52420319395
+          github-token: ${{ github.token }}
       - name: Bundle the Linux terminal and desktop monitor
         run: |
           bundle=$(mktemp -d)
@@ -316,7 +49,7 @@ jobs:
           install -m 755 examples/system-monitor/osm examples/system-monitor/install.sh "$bundle/"
           install -m 755 "$terminal" "$bundle/libexec/osm-tui"
           install -m 755 artifacts/system-monitor-linux-x86_64/*.AppImage "$bundle/libexec/osm-gui.AppImage"
-          archive="up/oriel-system-monitor-${GITHUB_REF_NAME#v}-portable-linux-x86_64.tar.gz"
+          archive="up/oriel-system-monitor-${RELEASE_TAG#v}-portable-linux-x86_64.tar.gz"
           tar -czf "$archive" -C "$bundle" osm install.sh libexec
           tar -xzf "$archive" -C "$smoke"
           HOME="$smoke/test home" "$smoke/install.sh"
@@ -361,7 +94,7 @@ jobs:
           trap 'rm -f "$KEY_FILE"' EXIT
           printf '%s' "$UPDATE_KEY" > "$KEY_FILE"
           chmod 600 "$KEY_FILE"
-          V="${GITHUB_REF_NAME#v}"
+          V="${RELEASE_TAG#v}"
           mkdir -p manifests
           for f in artifacts/system-monitor-update-*/*; do
             name=$(basename "$f")
@@ -378,7 +111,7 @@ jobs:
               --app-id dev.oriel.SystemMonitor \
               --version "$V" \
               --target "$target" \
-              --url "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$asset" \
+              --url "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/$asset" \
               --key "$KEY_FILE" \
               --format "$format" \
               --out "manifests/$target.json"
@@ -392,11 +125,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           for i in $(seq 90); do
-            gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 && exit 0
+            gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 && exit 0
             sleep 30
           done
-          echo "no release for $GITHUB_REF_NAME after 45 minutes" >&2; exit 1
+          echo "no release for $RELEASE_TAG after 45 minutes" >&2; exit 1
       - name: Attach
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" up/* --clobber -R "$GITHUB_REPOSITORY"
+        run: gh release upload "$RELEASE_TAG" up/* --clobber -R "$GITHUB_REPOSITORY"
