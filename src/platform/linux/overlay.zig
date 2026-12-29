@@ -325,8 +325,34 @@ fn setFocusable(st: *State, focusable: bool) void {
 pub fn forget(window: *gtk.Window) void {
     for (states.items, 0..) |s, i| if (s.window == window) {
         _ = states.swapRemove(i);
+        if (states.items.len == 0) {
+            states.deinit(heap.gpa);
+            states = .empty;
+        }
         return;
     };
+}
+
+test "closing the last overlay releases the state list" {
+    try std.testing.expectEqual(@as(usize, 0), states.items.len);
+    defer {
+        states.deinit(heap.gpa);
+        states = .empty;
+    }
+
+    // Only window identity is used, so these fixtures need no GTK display.
+    const first: *gtk.Window = @ptrFromInt(0x1000);
+    const second: *gtk.Window = @ptrFromInt(0x2000);
+    try states.append(heap.gpa, .{ .window = first, .always_on_top = true, .skip_taskbar = true, .placement = null });
+    try states.append(heap.gpa, .{ .window = second, .always_on_top = true, .skip_taskbar = true, .placement = null });
+
+    forget(first);
+    try std.testing.expect(stateFor(first) == null);
+    try std.testing.expectEqual(second, stateFor(second).?.window);
+
+    forget(second);
+    try std.testing.expectEqual(@as(usize, 0), states.items.len);
+    try std.testing.expectEqual(@as(usize, 0), states.capacity);
 }
 
 var css_installed = false;
