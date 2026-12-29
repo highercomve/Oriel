@@ -292,7 +292,7 @@ jobs:
       contents: write
     steps:
       - name: System packages
-        run: pacman -Syu --noconfirm --needed $ARCH_PACKAGES github-cli python
+        run: pacman -Syu --noconfirm --needed $ARCH_PACKAGES github-cli python diffutils
       - uses: actions/checkout@v4
       - uses: mlugg/setup-zig@v2
         with:
