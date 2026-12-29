@@ -11,11 +11,20 @@ The presenter uses the same Zig driver, view bindings, layout, and command
 handlers as Oriel's native windows. It uses the terminal's alternate screen,
 true color, keyboard, mouse, and current size.
 
-On x86-64 Linux, download the System Monitor TUI archive from the
+On x86-64 Linux, download the System Monitor `portable-linux-x86_64.tar.gz` archive from the
 [Oriel release page](https://github.com/highercomve/Oriel/releases/latest).
-Extract it and run `./otptui` in a terminal, or install it in your PATH
-with `install -Dm755 otptui ~/.local/bin/otptui`.
-The binary uses the Linux system GLib libraries.
+Starting with v0.23.2, extract it and run `./install.sh` from the extracted
+directory. The installer puts `osm` in `~/.local/bin` without `sudo`.
+
+```sh
+osm        # Terminal monitor
+osm --gui  # Desktop monitor
+```
+
+If `~/.local/bin` is outside your `PATH`, use `~/.local/bin/osm`. You can
+also run `./osm` or `./osm --gui` directly from the extracted directory.
+The terminal monitor uses the system GLib libraries. The desktop monitor
+uses the same AppImage as the standalone desktop download.
 
 Try the existing examples from the repository root:
 

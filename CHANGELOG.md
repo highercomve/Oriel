@@ -4,6 +4,14 @@ Notable changes in Oriel releases.
 
 ## [Unreleased]
 
+## [0.23.2] — 2026-12-28
+
+### Added
+
+- The portable Linux System Monitor archive includes both presentations.
+  Run `osm` for the terminal monitor or `osm --gui` for the desktop. The
+  bundled `install.sh` puts the launcher in `~/.local/bin`.
+
 ## [0.23.1] — 2026-12-28
 
 ### Fixed

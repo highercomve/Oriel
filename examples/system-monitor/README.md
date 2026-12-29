@@ -2,6 +2,14 @@
 
 Live CPU, memory, graphics, and process monitor with three renderer modes: **WebView**, **native web** (JavaScript and native elements), and **Oriel** (compiled `.oriel` views and Zig, without JavaScript).
 
+## Run in a terminal
+
+On x86-64 Linux, download the `portable-linux-x86_64.tar.gz` archive from the
+[Oriel releases](https://github.com/highercomve/Oriel/releases/latest)
+(v0.23.2 or later). Extract it and run `./install.sh`. Run `osm` for the
+terminal monitor or `osm --gui` for the desktop. See the
+[terminal presenter guide](../../docs/terminal-presenter.md) for controls and
+instructions for building from source.
 
 ## Run the Oriel renderer
 

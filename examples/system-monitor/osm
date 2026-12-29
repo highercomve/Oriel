@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+
+launcher=$(readlink -f -- "$0")
+libexec=$(dirname -- "$launcher")/libexec
+
+case ${1-} in
+    --gui)
+        shift
+        exec "$libexec/osm-gui.AppImage" "$@"
+        ;;
+    *)
+        exec "$libexec/osm-tui" "$@"
+        ;;
+esac

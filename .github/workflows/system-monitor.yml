@@ -17,7 +17,7 @@
 # (docs/terminal-presenter.md) in ReleaseFast, run by scripts/
 # test-terminal-presenter.py in pseudoterminals (start, quit, signals,
 # backpressure, click, terminal restoration), and type-checked for Windows
-# and macOS. On release tags the Linux TUI archive goes to the attach job.
+# and macOS. On release tags the attach job bundles the Linux TUI and AppImage.
 name: System monitor
 
 on:
@@ -159,17 +159,11 @@ jobs:
           else
             timeout 240 "$@"
           fi
-      - name: Package the Linux terminal monitor
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          mkdir -p zig-out/tui-release
-          install -m 755 zig-out/bin/oriel-system-monitor zig-out/tui-release/otptui
-          tar -czf "zig-out/oriel-system-monitor-${GITHUB_REF_NAME#v}-tui-linux-x86_64.tar.gz" -C zig-out/tui-release otptui
       - uses: actions/upload-artifact@v4
         if: startsWith(github.ref, 'refs/tags/v')
         with:
           name: system-monitor-tui-linux-x86_64
-          path: examples/system-monitor/zig-out/oriel-system-monitor-*-tui-linux-x86_64.tar.gz
+          path: examples/system-monitor/zig-out/bin/oriel-system-monitor
           if-no-files-found: error
       # As release.yml's macOS checks: no SDK needed for a type-check.
       - name: Type-check Windows and macOS
@@ -312,11 +306,37 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
+      - name: Bundle the Linux terminal and desktop monitor
+        run: |
+          bundle=$(mktemp -d)
+          smoke=$(mktemp -d)
+          trap 'rm -rf -- "$bundle" "$smoke"' EXIT
+          mkdir -p up "$bundle/libexec"
+          terminal=artifacts/system-monitor-tui-linux-x86_64/oriel-system-monitor
+          install -m 755 examples/system-monitor/osm examples/system-monitor/install.sh "$bundle/"
+          install -m 755 "$terminal" "$bundle/libexec/osm-tui"
+          install -m 755 artifacts/system-monitor-linux-x86_64/*.AppImage "$bundle/libexec/osm-gui.AppImage"
+          archive="up/oriel-system-monitor-${GITHUB_REF_NAME#v}-portable-linux-x86_64.tar.gz"
+          tar -czf "$archive" -C "$bundle" osm install.sh libexec
+          tar -xzf "$archive" -C "$smoke"
+          HOME="$smoke/test home" "$smoke/install.sh"
+          installed="$smoke/test home/.local"
+          test -x "$installed/bin/osm"
+          cmp "$terminal" "$installed/lib/oriel-system-monitor/libexec/osm-tui"
+          cmp "$bundle/libexec/osm-gui.AppImage" "$installed/lib/oriel-system-monitor/libexec/osm-gui.AppImage"
+          cat > "$installed/lib/oriel-system-monitor/libexec/osm-tui" <<'EOF'
+          #!/bin/sh
+          printf 'tui: %s\n' "$1"
+          EOF
+          cat > "$installed/lib/oriel-system-monitor/libexec/osm-gui.AppImage" <<'EOF'
+          #!/bin/sh
+          printf 'gui: %s\n' "$1"
+          EOF
+          test "$("$installed/bin/osm" 'test arg')" = 'tui: test arg'
+          test "$("$installed/bin/osm" --gui 'test arg')" = 'gui: test arg'
       - name: Name by OS and arch, and checksum
         run: |
-          mkdir up
           cp artifacts/system-monitor-linux-x86_64/* up/
-          cp artifacts/system-monitor-tui-linux-x86_64/*.tar.gz up/
           for f in artifacts/system-monitor-macos-arm64/*.dmg; do
             b=$(basename "$f" .dmg); cp "$f" "up/$b-macos-arm64.dmg"
           done
