@@ -24,7 +24,7 @@ const target = @import("target.zig");
 const App = @import("App.zig");
 const Window = App.Window;
 
-const log = std.log.scoped(.oriel);
+const log = @import("log.zig").presenterScoped(.oriel);
 
 // ---------------------------------------------------------------------------
 // Worker pool
@@ -275,6 +275,7 @@ pub fn run(io: std.Io, comptime api: App.Api, comptime config: App.Config) u8 {
     const app_log = @import("log.zig");
     app_log.init(config.app.id);
     defer app_log.deinit();
+    defer if (build_opts.tui) platform.impl.finishLogging();
 
     if (set_declared_schemes) |set_schemes| {
         set_schemes(config.app.url_schemes);
@@ -293,7 +294,8 @@ pub fn run(io: std.Io, comptime api: App.Api, comptime config: App.Config) u8 {
         windows_mutex.unlock();
     }
 
-    const pool = ThreadPool.init(heap.gpa, io, null) catch |err| {
+    if (config.command_workers == 0) @compileError("command_workers must be positive");
+    const pool = ThreadPool.init(heap.gpa, io, config.command_workers) catch |err| {
         log.err("failed to initialize worker thread pool: {s}", .{@errorName(err)});
         return 1;
     };

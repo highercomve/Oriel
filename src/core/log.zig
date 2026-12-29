@@ -234,7 +234,26 @@ pub fn logFn(
     comptime format: []const u8,
     args: anytype,
 ) void {
-    writeEntry(level, scope, format, args, true);
+    const to_stderr = if (@import("build_options").tui) @import("../platform/platform.zig").impl.logsToStderr() else true;
+    writeEntry(level, scope, format, args, to_stderr);
+}
+
+/// Framework logs from the terminal's event loop must not block on stderr.
+pub fn presenterScoped(comptime scope: @EnumLiteral()) type {
+    if (!@import("build_options").tui or @import("builtin").is_test) return std.log.scoped(scope);
+    return struct {
+        pub fn err(comptime format: []const u8, args: anytype) void {
+            if (comptime std.log.logEnabled(.err, scope)) logFn(.err, scope, format, args);
+        }
+
+        pub fn warn(comptime format: []const u8, args: anytype) void {
+            if (comptime std.log.logEnabled(.warn, scope)) logFn(.warn, scope, format, args);
+        }
+
+        pub fn info(comptime format: []const u8, args: anytype) void {
+            if (comptime std.log.logEnabled(.info, scope)) logFn(.info, scope, format, args);
+        }
+    };
 }
 
 /// Format one entry and write it to the log file and, if `to_stderr`, to

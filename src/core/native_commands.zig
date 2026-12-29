@@ -10,7 +10,7 @@ const ipc = @import("ipc.zig");
 const security = @import("security.zig");
 const window_commands = @import("window_commands.zig");
 
-const log = std.log.scoped(.oriel);
+const log = @import("log.zig").presenterScoped(.oriel);
 
 /// The command's answer (JSON), or null when it is one of the app's async
 /// commands: the bridge runs it on the worker pool. `engine` is the page's

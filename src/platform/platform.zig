@@ -47,7 +47,7 @@ const builtin = @import("builtin");
 const std = @import("std");
 const target = @import("../core/target.zig");
 
-pub const impl = switch (target.os) {
+pub const impl = if (@import("build_options").tui) @import("terminal/shell.zig") else switch (target.os) {
     .linux => @import("linux/linux.zig"),
     .android => @import("android/android.zig"),
     .ios => @import("ios/ios.zig"),
@@ -55,6 +55,13 @@ pub const impl = switch (target.os) {
     .macos => @import("macos/macos.zig"),
     .other => @compileError("Unsupported operating system: " ++ target.name ++ ". Supported platforms are Linux, Android, Windows, macOS and iOS."),
 };
+
+/// Layout dimensions of a terminal cell, or null on a windowed presenter.
+pub fn terminalCellSize() ?struct { width: f32, height: f32 } {
+    if (comptime !@import("build_options").tui) return null;
+    const screen = @import("terminal/screen.zig");
+    return .{ .width = screen.cell_width, .height = screen.cell_height };
+}
 
 // Comptime check that the selected implementation exports all required declarations.
 comptime {

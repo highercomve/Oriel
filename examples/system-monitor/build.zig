@@ -7,17 +7,20 @@ pub fn build(b: *std.Build) void {
     const target = oriel.resolveTarget(b, b.standardTargetOptions(.{}));
     const optimize = b.standardOptimizeOption(.{});
     const Renderer = enum { webview, native, oriel };
-    const renderer = b.option(Renderer, "renderer", "Renderer: oriel (.oriel views, the default), native, or webview") orelse .oriel;
+    const tui = b.option(bool, "tui", "Run the compiled .oriel view in a terminal") orelse false;
+    const selected = b.option(Renderer, "renderer", "Renderer: oriel (.oriel views, the default), native, or webview") orelse .oriel;
+    const renderer: Renderer = if (tui) .oriel else selected;
     const heap_leak_check = b.option(bool, "heap_leak_check", "Check the Zigward heap after sampler tests and clean app shutdown") orelse false;
     const dep = b.dependency("oriel", .{
         .heap_leak_check = heap_leak_check,
         .target = target,
+        .tui = tui,
         .optimize = optimize,
         .checked_heap = b.option(bool, "checked_heap", "zigward, which finds memory misuse, as oriel.gpa (Oriel's default: on, except on Android)"),
         .native_ui = renderer != .webview,
         .zig_ui = renderer == .oriel,
         .native_ui_prof = b.option(bool, "native_ui_prof", "Log the native renderer's stage timings") orelse false,
-        .clipboard = true,
+        .clipboard = !tui,
     });
     const model_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/monitor_model.zig"),
@@ -54,9 +57,9 @@ pub fn build(b: *std.Build) void {
     // updates from its own renderer's entry in system-monitor-latest.json.
     const build_info = b.addOptions();
     build_info.addOption([]const u8, "version", version);
-    build_info.addOption([]const u8, "renderer", @tagName(renderer));
+    build_info.addOption([]const u8, "renderer", if (tui) "tui" else @tagName(renderer));
     imports[view_names.len] = .{ .name = "monitor_build", .module = build_info.createModule() };
-    _ = oriel.addApp(b, dep, .{
+    const app = oriel.addApp(b, dep, .{
         .name = "oriel-system-monitor",
         .root_source_file = b.path("src/main.zig"),
         .imports = &imports,
@@ -80,4 +83,12 @@ pub fn build(b: *std.Build) void {
         // system monitor's update manifests are signed with ORIEL_UPDATE_KEY.
         .update_public_key = "BLCr3rtmVSQhkO1YFKomcAEhlvWs8P3OeFQvc7teY4o=",
     });
+    // The .oriel view driver, compiled for the desktop or, with -Dtui, for a
+    // terminal: the tests use the selected app's own module.
+    if (renderer == .oriel) {
+        const view_tests = b.addTest(.{ .name = "view", .root_module = app.exe.root_module, .use_llvm = true });
+        const view_step = b.step("test-view", "Test the compiled .oriel view driver");
+        view_step.dependOn(&b.addRunArtifact(view_tests).step);
+        test_step.dependOn(view_step);
+    }
 }

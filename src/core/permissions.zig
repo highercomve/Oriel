@@ -19,7 +19,7 @@ pub const Status = common.Status;
 pub const Declared = common.Declared;
 pub const parseKind = common.parseKind;
 
-const log_scoped = std.log.scoped(.permissions);
+const log_scoped = @import("log.zig").presenterScoped(.permissions);
 /// Denials are expected in tests; the test runner fails on logged warnings.
 const log = struct {
     fn warn(comptime fmt: []const u8, args: anytype) void {
@@ -27,7 +27,17 @@ const log = struct {
     }
 };
 
-const impl = switch (target.os) {
+const impl = if (@import("build_options").tui) struct {
+    fn status(_: Kind) Status {
+        return .denied;
+    }
+    fn request(kind: Kind, callback: *const fn (Kind, Status) void) void {
+        callback(kind, .denied);
+    }
+    fn openSettings(_: Kind) bool {
+        return false;
+    }
+} else switch (target.os) {
     .linux => @import("permissions/linux.zig"),
     .windows => @import("permissions/windows.zig"),
     .macos => @import("permissions/macos.zig"),
@@ -107,7 +117,7 @@ test "undeclared permissions are denied" {
     gate.setDeclared(.{ .microphone = "" });
     defer gate.setDeclared(.{});
     try std.testing.expectEqual(Status.denied, status(.camera));
-    try std.testing.expect(status(.microphone) != .denied or builtin.os.tag != .linux);
+    try std.testing.expect(status(.microphone) != .denied or builtin.os.tag != .linux or @import("build_options").tui);
 }
 
 test "onChange stores and loads atomically across threads" {

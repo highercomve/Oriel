@@ -1,0 +1,10 @@
+.{
+    .name = .oriel_tui_setup_failure_fixture,
+    .version = "0.0.0",
+    .fingerprint = 0x73bd371f764f810,
+    .minimum_zig_version = "0.16.0",
+    .dependencies = .{
+        .oriel = .{ .path = "../.." },
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "main.zig", "views" },
+}

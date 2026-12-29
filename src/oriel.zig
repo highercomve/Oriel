@@ -134,7 +134,7 @@ pub const input = if (options.input) @import("plugins/input.zig") else unavailab
 pub const clipboard = if (options.clipboard) @import("plugins/clipboard.zig") else unavailable("clipboard");
 
 fn unavailable(comptime name: []const u8) type {
-    return @field(module_shims, name)(module_table.reason(name, target.os));
+    return @field(module_shims, name)(module_table.reason(name, target.os, options.tui));
 }
 const module_shims = @import("module_shims");
 const module_table = @import("core/module_table.zig");
@@ -362,7 +362,7 @@ test {
     std.testing.refAllDecls(@import("core/window_commands.zig"));
     _ = @import("core/internal.zig");
     // The dev agent (development builds only), where it runs.
-    if (comptime @import("core/target.zig").is_desktop_linux or @import("builtin").os.tag == .macos) _ = @import("core/agent.zig");
+    if (!options.tui and (@import("core/target.zig").is_desktop_linux or @import("builtin").os.tag == .macos)) _ = @import("core/agent.zig");
     _ = App;
     std.testing.refAllDecls(log);
     std.testing.refAllDecls(platform);
@@ -398,7 +398,7 @@ test {
         _ = @import("native_ui/engine_core.zig");
         _ = @import("native_ui/drop.zig");
         _ = @import("native_ui/media.zig");
-        if (@import("builtin").os.tag == .linux and !@import("builtin").abi.isAndroid()) _ = @import("native_ui/gtk.zig");
+        if (!options.tui and @import("builtin").os.tag == .linux and !@import("builtin").abi.isAndroid()) _ = @import("native_ui/gtk.zig");
     }
     if (options.clipboard) std.testing.refAllDecls(clipboard);
     if (options.fs_watch) std.testing.refAllDecls(fs_watch);
@@ -420,7 +420,7 @@ test {
     }
     // dictation's Apple engine needs no whisper: checked on every Apple
     // target (whisper's C sources need the SDK even to type-check).
-    if (target.is_ios or target.os == .macos) std.testing.refAllDecls(@import("modules/dictation/apple.zig"));
+    if (!options.tui and (target.is_ios or target.os == .macos)) std.testing.refAllDecls(@import("modules/dictation/apple.zig"));
     std.testing.refAllDecls(@import("modules/model_download.zig"));
     // speakers' clustering is pure Zig: tested with or without the engine.
     std.testing.refAllDecls(@import("modules/speakers/cluster.zig"));

@@ -10,8 +10,14 @@
 #   macOS    .dmg with the .app (arm64; unsigned: right-click > Open)
 #
 # Run by hand (Actions > System monitor > Run workflow), or on a push that
-# touches the example or the native renderer. On a v* tag the packages are
-# also attached to that tag's GitHub release (the attach job).
+# touches the example, a renderer or the terminal presenter. On a v* tag the
+# packages are also attached to that tag's GitHub release (the attach job).
+#
+# The terminal presenter (the `tui` job): the app built with -Dtui=true
+# (docs/terminal-presenter.md) in ReleaseFast, run by scripts/
+# test-terminal-presenter.py in pseudoterminals (start, quit, signals,
+# backpressure, click, terminal restoration), and type-checked for Windows
+# and macOS. On release tags the Linux TUI archive goes to the attach job.
 name: System monitor
 
 on:
@@ -19,11 +25,16 @@ on:
   push:
     paths:
       - "examples/system-monitor/**"
+      - "examples/breakout/**"
       - "src/native_ui/**"
-      - "src/core/heap.zig"
+      - "src/core/**"
+      - "src/platform/platform.zig"
+      - "src/platform/terminal/**"
       - "src/oriel.zig"
       - "build.zig"
       - "build.zig.zon"
+      - "scripts/test-terminal-presenter.py"
+      - "scripts/tui-setup-failure-fixture/**"
       - ".github/workflows/system-monitor.yml"
 
 permissions:
@@ -89,6 +100,82 @@ jobs:
           name: system-monitor-update-linux
           path: examples/system-monitor/zig-out/update/*
           if-no-files-found: error
+
+  # The terminal presenter, from the same source as the packages: the
+  # ReleaseFast build the docs tell people to run, then the PTY script.
+  # python is not in the Arch container's base system. The script's own
+  # timeouts add up to well under the limit.
+  tui:
+    runs-on: ubuntu-latest
+    container: ghcr.io/archlinux/archlinux:latest
+    defaults:
+      run:
+        working-directory: examples/system-monitor
+    steps:
+      - name: System packages
+        working-directory: /
+        run: pacman -Syu --noconfirm --needed $ARCH_PACKAGES python util-linux
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+      - name: Terminal presenter unit tests
+        working-directory: .
+        run: zig build test -Dtui=true --summary all
+      - name: Windows console rollback and ownership (mock)
+        working-directory: .
+        run: |
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          fixtures=src/platform/terminal/testdata
+          zig cc -std=gnu11 -Wall -Wextra -Werror -pthread -I "$fixtures" "$fixtures/windows_console_test.c" -o "$work/console-test"
+          timeout 10 "$work/console-test"
+      - name: Terminal presenter build (ReleaseFast)
+        run: zig build -Dtui=true -Doptimize=ReleaseFast --summary all
+      - name: Monitor model and terminal view tests
+        run: zig build test -Dtui=true -Doptimize=ReleaseFast --summary all
+      - name: Breakout build (ReleaseFast)
+        working-directory: examples/breakout
+        run: zig build -Dtui=true -Doptimize=ReleaseFast --summary all
+      - name: Terminal setup failure fixture build (ReleaseFast)
+        working-directory: scripts/tui-setup-failure-fixture
+        run: zig build -Doptimize=ReleaseFast --summary all
+      - name: Terminal presenter tests (pseudoterminals)
+        timeout-minutes: 5
+        run: |
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          zig cc -std=gnu11 -fPIC -shared -Wall -Wextra -Werror ../../src/platform/terminal/testdata/reporter_probe.c -o "$work/reporter-probe.so"
+          install -m 755 zig-out/bin/oriel-system-monitor "$work/monitor"
+          install -m 755 ../breakout/zig-out/bin/oriel-breakout "$work/breakout"
+          install -m 755 ../../scripts/tui-setup-failure-fixture/zig-out/bin/oriel-tui-setup-failure-fixture "$work/failure-fixture"
+          install -m 644 ../../scripts/test-terminal-presenter.py "$work/test-terminal-presenter.py"
+          cd "$work"
+          set -- python3 "$work/test-terminal-presenter.py" "$work/monitor" --breakout "$work/breakout" --failure-fixture "$work/failure-fixture" --reporter-probe "$work/reporter-probe.so"
+          if [ "$(id -u)" -eq 0 ]; then
+            chmod 755 "$work"
+            install -d -m 700 -o 65534 -g 65534 "$work/home"
+            HOME="$work/home" TMPDIR="$work/home" timeout 240 setpriv --reuid 65534 --regid 65534 --clear-groups -- "$@"
+          else
+            timeout 240 "$@"
+          fi
+      - name: Package the Linux terminal monitor
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          mkdir -p zig-out/tui-release
+          install -m 755 zig-out/bin/oriel-system-monitor zig-out/tui-release/otptui
+          tar -czf "zig-out/oriel-system-monitor-${GITHUB_REF_NAME#v}-tui-linux-x86_64.tar.gz" -C zig-out/tui-release otptui
+      - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: system-monitor-tui-linux-x86_64
+          path: examples/system-monitor/zig-out/oriel-system-monitor-*-tui-linux-x86_64.tar.gz
+          if-no-files-found: error
+      # As release.yml's macOS checks: no SDK needed for a type-check.
+      - name: Type-check Windows and macOS
+        run: |
+          zig build check -Dtui=true -Dtarget=x86_64-windows
+          zig build check -Dtui=true -Dtarget=x86_64-macos
 
   windows:
     runs-on: windows-latest
@@ -202,7 +289,7 @@ jobs:
   # release workflow publishes it (~15 min, this one takes ~4): wait for it.
   attach:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, windows, macos]
+    needs: [linux, windows, macos, tui]
     runs-on: ubuntu-latest
     # Signing runs `zig build sign-update` in Oriel's build, whose
     # configuration needs the Linux job's packages (as release.yml).
@@ -229,6 +316,7 @@ jobs:
         run: |
           mkdir up
           cp artifacts/system-monitor-linux-x86_64/* up/
+          cp artifacts/system-monitor-tui-linux-x86_64/*.tar.gz up/
           for f in artifacts/system-monitor-macos-arm64/*.dmg; do
             b=$(basename "$f" .dmg); cp "$f" "up/$b-macos-arm64.dmg"
           done

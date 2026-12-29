@@ -59,7 +59,9 @@ panels/dialogs. Windows uses the existing WM_CLOSE command.
 zig build test -Doptimize=ReleaseFast
 ```
 
-History and process-selection tests run with the command above. The new mode
+The command above tests the histories, process selection and the `.oriel` view
+driver compiled for the desktop. Add `-Dtui=true` to test the terminal's; `zig
+build test-view` runs only the driver's tests. The new mode
 was built and interactively checked on Linux/GTK: search/clear, sorting, table
 scrolling, pause/manual refresh, persistent section/cadence settings, interface
 selection, clipboard, narrow-window layout and keyboard confirmation. Shutdown
@@ -120,7 +122,8 @@ aren't updated or drawn.
   Windows and macOS report each process's share of the GPU's time instead of its memory,
   with the process type shown as unknown. This tab is read-only and uses NVIDIA
   NVML on Linux, Windows performance counters, and the I/O Registry on macOS. Turn
-  off **Graphics** in Settings and leave the tab to skip GPU polling.
+  off **Graphics** in Settings and leave the tab to skip GPU polling. On Linux,
+  the next sample also releases the GPU sampler’s driver resources.
 - **Memory**: used, available, cached, free and swap, as bars.
 - **Disks**: each mounted block device with its size, use and read/write rates.
 - **Network**: download and upload rates mirrored on one graph, peaks and

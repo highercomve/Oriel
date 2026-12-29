@@ -14,7 +14,7 @@ const ThreadPool = @import("ThreadPool.zig").ThreadPool;
 /// not exported to apps.
 const internal = @import("internal.zig");
 
-const log = std.log.scoped(.oriel);
+const log = @import("log.zig").presenterScoped(.oriel);
 
 pub const Asset = struct {
     path: []const u8,
@@ -46,6 +46,9 @@ pub const Config = struct {
     /// Unknown extension-less paths serve `index.html` (client-side routing).
     spa_fallback: bool = true,
     devtools: bool = @import("builtin").mode == .Debug,
+    /// Worker threads for asynchronous commands. Must be positive when set.
+    /// Null uses the CPU count clamped to the range 2 through 16.
+    command_workers: ?usize = null,
     security: security.Security = .{},
     /// What happens when `window.open()` or `target="_blank"` navigates to an allowed app-local URL.
     /// Defaults to `.main_view` (load in main view). When `.new_window`, opens a new Oriel window.

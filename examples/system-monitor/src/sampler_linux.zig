@@ -428,7 +428,15 @@ pub const Sampler = struct {
         const gpus: []tm.GpuSample = if (include_gpu) blk: {
             if (s.gpu_sampler == null) s.gpu_sampler = try gpu.Sampler.init(io);
             break :blk try s.gpu_sampler.?.sample(io, arena, procs.items, include_gpu_processes);
-        } else &.{};
+        } else blk: {
+            // Release the driver heap after GPU sampling is disabled. When
+            // sampling resumes, discovery refreshes the adapter handles.
+            if (s.gpu_sampler) |*sampler| {
+                sampler.deinit();
+                s.gpu_sampler = null;
+            }
+            break :blk &.{};
+        };
         for (gpus) |adapter| {
             const processes = adapter.processes orelse continue;
             for (processes) |*process| {

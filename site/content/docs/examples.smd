@@ -11,6 +11,8 @@ its own Zig package with its own `build.zig`, built on Oriel the way any app
 is. Build one from its directory with `zig build` (or `oriel run`); add
 `-Dnative_ui` for the [native renderer]($link.page('docs/native-renderer')).
 
+System Monitor, Breakout and Render Bench also run in a terminal with [`-Dtui=true`]($link.page('docs/terminal-presenter')).
+
 | Example | What it shows |
 |---|---|
 | [showcase]($link.ref('showcase')) | Every module in one app, on Linux, Windows, macOS, Android and iOS |

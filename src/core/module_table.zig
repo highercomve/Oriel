@@ -48,6 +48,18 @@ pub fn supported(feature: []const u8, platform: Platform) bool {
     return true;
 }
 
+/// Shell features that require a native window or a platform service the
+/// terminal presenter does not expose.
+pub fn terminalSupported(feature: []const u8) bool {
+    for ([_][]const u8{
+        "tray",      "dialog", "notification", "menu",            "deep_link", "share",     "camera",
+        "bluetooth", "video",  "layer_shell",  "global_shortcut", "input",     "clipboard",
+    }) |name| {
+        if (std.mem.eql(u8, feature, name)) return false;
+    }
+    return true;
+}
+
 /// An `oriel.<name>` namespace: its facade (the shim generator reads its pub
 /// decls), the flag whose platforms it follows, and how to turn it on.
 pub const Namespace = struct {
@@ -104,10 +116,12 @@ pub fn namespace(comptime name: []const u8) Namespace {
 }
 
 /// The rest of the build error for an unavailable `oriel.<name>.<decl>`.
-pub fn reason(comptime name: []const u8, comptime platform: Platform) []const u8 {
+pub fn reason(comptime name: []const u8, comptime platform: Platform, comptime terminal: bool) []const u8 {
     const n = comptime namespace(name);
     return comptime if (!supported(n.feature, platform))
         " is not available on " ++ @tagName(platform) ++ ": guard the call with `if (oriel." ++ name ++ ".available)`"
+    else if (terminal and !terminalSupported(n.feature))
+        " is not available with -Dtui=true: guard the call with `if (oriel." ++ name ++ ".available)`"
     else
         " is disabled: enable it with " ++ n.enable ++ " in b.dependency(\"oriel\", ...), or guard the call with `if (oriel." ++ name ++ ".available)`";
 }
@@ -126,6 +140,7 @@ test supported {
 }
 
 test reason {
-    try std.testing.expectEqualStrings(" is not available on ios: guard the call with `if (oriel.tray.available)`", reason("tray", .ios));
-    try std.testing.expect(std.mem.startsWith(u8, reason("chat", .linux), " is disabled: enable it with .llama = true"));
+    try std.testing.expectEqualStrings(" is not available on ios: guard the call with `if (oriel.tray.available)`", reason("tray", .ios, false));
+    try std.testing.expectEqualStrings(" is not available with -Dtui=true: guard the call with `if (oriel.clipboard.available)`", reason("clipboard", .linux, true));
+    try std.testing.expect(std.mem.startsWith(u8, reason("chat", .linux, true), " is disabled: enable it with .llama = true"));
 }

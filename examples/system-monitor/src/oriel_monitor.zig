@@ -7,16 +7,23 @@ const tm = @import("telemetry.zig");
 const model = @import("monitor_model.zig");
 const fmt = @import("monitor_format.zig");
 const charts = @import("monitor_charts.zig");
-const Shell = ui.View(@embedFile("monitor.oriel"));
-const Row = ui.View(@embedFile("process.oriel"));
+const terminal = @import("monitor_terminal.zig");
+const view = @import("monitor_view.zig");
+const sid = view.sid;
+const text = view.text;
+const label = view.label;
+const height = view.height;
+const display = view.display;
+const Shell = view.Shell;
+const Row = view.Row;
+const GpuRow = view.GpuRow;
+const Actions = view.Actions;
+const root_id = view.root_id;
 const AppRow = ui.View(@embedFile("application.oriel"));
 const Disk = ui.View(@embedFile("disk.oriel"));
 const Gpu = ui.View(@embedFile("gpu.oriel"));
-const GpuRow = ui.View(@embedFile("gpu_process.oriel"));
 const Settings = ui.View(@embedFile("settings.oriel"));
-const Actions = ui.View(@embedFile("actions.oriel"));
 const Confirm = ui.View(@embedFile("confirm.oriel"));
-const root_id: i64 = 10;
 const settings_id: i64 = 1000;
 const actions_id: i64 = 2000;
 const confirm_id: i64 = 3000;
@@ -102,33 +109,7 @@ const SavedSettings = struct {
 var s: State = .{};
 pub fn configure(io: std.Io) void {
     s.io = io;
-    ui.configure(.{ .boot = boot, .event = event, .timer = timer, .resolved = resolved, .resized = resized, .scrolled = scrolled, .shutdown = shutdown });
-}
-fn sid(comptime name: []const u8) i64 {
-    return Shell.id(name, root_id);
-}
-fn text(e: *ui.Engine, id: i64, value: []const u8) !void {
-    if (!try e.tree.updateText(id, value)) return error.InvalidTextNode;
-}
-fn label(e: *ui.Engine, id: i64, value: []const u8) !void {
-    var props = e.tree.get(id).?.props;
-    const runs = [_]@TypeOf(props.runs.?[0]){.{ .t = value, .sz = props.fz orelse 14, .c = props.col orelse .{ 230, 232, 236, 1 } }};
-    props.runs = &runs;
-    props.al = value;
-    try e.tree.updateUiProps(id, props);
-}
-fn height(e: *ui.Engine, id: i64, px: f32) !void {
-    var props = e.tree.get(id).?.props;
-    if (props.h != null and props.h.? == .px and props.h.?.px == px) return;
-    props.h = .{ .px = px };
-    try e.tree.updateUiProps(id, props);
-}
-/// display: none or not (the web frontend's `hidden` class).
-fn display(e: *ui.Engine, id: i64, on: bool) !void {
-    var props = e.tree.get(id).?.props;
-    if (props.none == !on) return;
-    props.none = !on;
-    try e.tree.updateUiProps(id, props);
+    ui.configure(.{ .boot = boot, .event = event, .timer = timer, .resolved = resolved, .resized = resized, .scrolled = scrolled, .shutdown = shutdown, .terminal_binding = terminal_row_binding });
 }
 fn boot(e: *ui.Engine) !void {
     s.program = .init(e.gpa);
@@ -137,6 +118,9 @@ fn boot(e: *ui.Engine) !void {
     inline for (.{ .{ Shell, 10000 }, .{ Row, 11000 }, .{ AppRow, 16000 }, .{ Disk, 12000 }, .{ Settings, 13000 }, .{ Actions, 14000 }, .{ Confirm, 15000 }, .{ Gpu, gpu_template }, .{ GpuRow, gpu_row_template } }) |v| try v[0].prepare(&e.tree, v[1]);
     _ = try Shell.mount(&e.tree, root_id, 10000, &.{});
     e.tree.root = e.tree.get(root_id);
+    // Responsive layout replaces the static row's direction at narrow widths.
+    try e.tree.reserveUiProps(sid("cpu-body"), 4096);
+    try terminal.setup(e);
     load_settings(e) catch |err| std.log.warn("monitor settings: {s}", .{@errorName(err)});
     // Retain hidden sections so changing settings keeps their node identity.
     inline for (model.sections) |name| e.tree.get(sid(name)).?.stamp_owned = false;
@@ -245,13 +229,21 @@ fn request_sample(e: *ui.Engine) !void {
         return;
     }
     s.in_flight = true;
-    errdefer s.in_flight = false;
-    try ui.invoke(e, sample_request, "sample", .{
+    ui.invoke(e, sample_request, "sample", .{
         .filter = if (s.gpu_view) "" else s.filter[0..s.filter_len],
         .application_id = s.application_id,
         .include_gpu = s.settings.show_gpu or s.gpu_view,
         .include_gpu_processes = s.gpu_view,
-    });
+    }) catch |err| {
+        // A request refused synchronously never receives a resolution.
+        s.in_flight = false;
+        arm(e);
+        if (err != error.WorkerPoolBusy) return err;
+        if (s.manual_refresh) {
+            s.manual_refresh = false;
+            try action_feedback(e, "Monitor is busy. Try refreshing again.", false);
+        } else try text(e, sid("status"), "Sampling delayed. Retrying…");
+    };
 }
 fn timer(e: *ui.Engine, id: u32) !void {
     if (id == s.notification_timer) {
@@ -408,8 +400,11 @@ fn render_sample(e: *ui.Engine) !void {
     if (s.settings.shown[6]) try render_sensors(e);
     if (s.settings.shown[7]) try render_processes(e, false);
     var clock: [32]u8 = undefined;
-    try text(e, sid("perf"), try std.fmt.bufPrint(&buf, "⚡ {d:.2} ms", .{sample.sample_time_ms}));
-    try text(e, sid("status"), try std.fmt.bufPrint(&buf, "Sampling {s} · Last sample at {s}", .{ if (s.paused) "paused" else try std.fmt.bufPrint(buf[3000..], "every {d}s", .{s.settings.interval_ms / 1000}), fmt.clock(&clock, std.Io.Clock.Timestamp.now(s.io, .real).raw.toSeconds(), "%H:%M:%S") }));
+    const clock_text = fmt.clock(&clock, std.Io.Clock.Timestamp.now(s.io, .real).raw.toSeconds(), "%H:%M:%S");
+    if (!try terminal.sample_status(e, sample.sample_time_ms, s.paused, clock_text)) {
+        try text(e, sid("perf"), try std.fmt.bufPrint(&buf, "⚡ {d:.2} ms", .{sample.sample_time_ms}));
+        try text(e, sid("status"), try std.fmt.bufPrint(&buf, "Sampling {s} · Last sample at {s}", .{ if (s.paused) "paused" else try std.fmt.bufPrint(buf[3000..], "every {d}s", .{s.settings.interval_ms / 1000}), clock_text }));
+    }
     layout(e);
     try redraw(e);
 }
@@ -487,6 +482,7 @@ fn render_disks(e: *ui.Engine) !void {
         const bindings = [_]ui.Binding{ .{ .name = "name", .value = disk.name }, .{ .name = "size", .value = size_text }, .{ .name = "mount", .value = try std.fmt.bufPrint(&mount, "{s} · {s}", .{ disk.mount, disk.fs }) }, .{ .name = "rw", .value = rw_text } };
         if (e.tree.get(id) == null) {
             _ = try Disk.mount(&e.tree, id, 12000, &bindings);
+            try terminal.disk_bar(e, Disk.id("bar", id));
         } else try Disk.update(&e.tree, id, &bindings);
         ids[i] = id;
         read += disk.read_bps;
@@ -589,6 +585,30 @@ fn stamp_rows(e: *ui.Engine, start: usize, ids: []const i64) !void {
     try height(e, sid("after"), @floatFromInt((s.selected_len - start - ids.len) * row_height));
 }
 
+fn row_index(e: *const ui.Engine, root: i64, base: i64, stride: i64) ?usize {
+    const offset = root - base;
+    if (offset < 0 or offset >= row_capacity * stride or @mod(offset, stride) != 0) return null;
+    const scroll = e.tree.nodes.get(sid("proc-scroll")) orelse return null;
+    const start: usize = @intFromFloat(scroll.scroll_y / row_height);
+    const index = start + @as(usize, @intCast(@divTrunc(offset, stride)));
+    return if (index < s.selected_len) index else null;
+}
+
+fn terminal_row_binding(e: *const ui.Engine, id: i64) u64 {
+    if (s.gpu_view) {
+        const index = row_index(e, id, gpu_rows_base, gpu_row_stride) orelse return 0;
+        const row = s.selected_gpu[index];
+        return std.hash.Wyhash.hash(row.process.pid, row.gpu.id);
+    }
+    if (s.applications_view) {
+        const index = row_index(e, id, app_rows_base, 20) orelse return 0;
+        return s.selected_apps[index].id;
+    }
+    const index = row_index(e, id, rows_base, 20) orelse return 0;
+    const row = &s.selected[index];
+    return std.hash.Wyhash.hash(row.start_time, std.mem.asBytes(&row.pid));
+}
+
 fn render_gpu_rows(e: *ui.Engine) !void {
     const window = row_window(e);
     var ids: [row_capacity]i64 = undefined;
@@ -618,6 +638,7 @@ fn render_gpu_rows(e: *ui.Engine) !void {
         const id = gpu_rows_base + @as(i64, @intCast(i)) * gpu_row_stride;
         if (e.tree.get(id) == null) {
             _ = try GpuRow.mount(&e.tree, id, gpu_row_template, &bindings);
+            try terminal.gpu_row(e, id);
         } else try GpuRow.update(&e.tree, id, &bindings);
         ids[i] = id;
     }
@@ -659,8 +680,10 @@ fn render_rows(e: *ui.Engine) !void {
         const id = rows_base + @as(i64, @intCast(i)) * 20;
         if (e.tree.get(id) == null) {
             _ = try Row.mount(&e.tree, id, 11000, &bindings);
+            try terminal.process_row(e, id);
+            if (builtin.os.tag == .windows) try label(e, Row.id("actions", id), "Close…");
         } else try Row.update(&e.tree, id, &bindings);
-        if (builtin.os.tag == .windows) try label(e, Row.id("actions", id), "Close…");
+        try terminal.process_columns(e, id);
         ids[i] = id;
     }
     try stamp_rows(e, start, ids[0..count]);
@@ -739,9 +762,7 @@ fn application_click(e: *ui.Engine, id: i64) !bool {
     if (s.gpu_view or !s.applications_view or id < app_rows_base or id >= app_rows_base + row_capacity * 20) return false;
     const root = app_rows_base + @divTrunc(id - app_rows_base, 20) * 20;
     if (id != AppRow.id("details", root)) return false;
-    const start: usize = @intFromFloat(e.tree.get(sid("proc-scroll")).?.scroll_y / row_height);
-    const index = start + @as(usize, @intCast(@divTrunc(root - app_rows_base, 20)));
-    if (index >= s.selected_len) return true;
+    const index = row_index(e, root, app_rows_base, 20) orelse return true;
     const app = s.selected_apps[index];
     s.application_id = app.id;
     s.application_name_len = @min(app.name.len, s.application_name.len);
@@ -776,6 +797,7 @@ fn redraw(e: *ui.Engine) !void {
     try render_system(e);
 }
 fn resized(e: *ui.Engine) !void {
+    try terminal.header(e);
     if (s.sample == null) return;
     try visibility(e);
     if (s.settings_open) try cap_overlay(e, settings_id, 52);
@@ -783,6 +805,7 @@ fn resized(e: *ui.Engine) !void {
     try gpu_layout(e);
     try core_height(e);
     layout(e);
+    if (terminal.process_columns_follow_width and s.settings.shown[7] and !s.applications_view and !s.gpu_view) try render_rows(e);
     try redraw(e);
 }
 fn scrolled(e: *ui.Engine, id: i64) !void {
@@ -840,11 +863,7 @@ fn process_at(e: *ui.Engine, id: i64) ?tm.ProcessRow {
     var depth: usize = 0;
     while (node != null and depth < 32) : (depth += 1) {
         const n = node.?;
-        if (n.id >= rows_base and n.id < rows_base + row_capacity * 20 and @mod(n.id - rows_base, 20) == 0) {
-            const start: usize = @intFromFloat(e.tree.get(sid("proc-scroll")).?.scroll_y / row_height);
-            const index = start + @as(usize, @intCast(@divTrunc(n.id - rows_base, 20)));
-            return if (index < s.selected_len) s.selected[index] else null;
-        }
+        if (row_index(e, n.id, rows_base, 20)) |index| return s.selected[index];
         node = n.parent;
     }
     return null;
@@ -862,6 +881,7 @@ fn open_actions(e: *ui.Engine, row: tm.ProcessRow) !void {
     owned.state = try a.dupe(u8, row.state);
     s.action = owned;
     _ = try Actions.mount(&e.tree, actions_id, 14000, &.{});
+    try terminal.process_actions(e, actions_id);
     s.actions_open = true;
     try cap_overlay(e, actions_id, 130);
     if (builtin.os.tag == .windows) try label(e, Actions.id("end", actions_id), "Close windows…");
@@ -957,6 +977,10 @@ fn set_filter(e: *ui.Engine, value: []const u8, echo: bool) !void {
 }
 fn event(e: *ui.Engine, id: i64, kind: []const u8, data: []const u8) bool {
     return handle_event(e, id, kind, data) catch |err| {
+        if (err == error.WorkerPoolBusy) {
+            action_feedback(e, "Monitor is busy. Try again.", false) catch {};
+            return true;
+        }
         std.log.err("monitor UI: {s}", .{@errorName(err)});
         action_feedback(e, "Could not complete the action.", false) catch {};
         return true;
@@ -968,8 +992,28 @@ fn handle_event(e: *ui.Engine, id: i64, kind: []const u8, data: []const u8) !boo
         try display(e, sid("notification"), false);
         return true;
     }
-    if (std.mem.eql(u8, kind, "key") and std.mem.indexOf(u8, data, "Escape") != null) {
-        try close_overlays(e);
+    if (std.mem.eql(u8, kind, "key")) {
+        const payload = std.json.parseFromSlice(std.json.Value, e.gpa, data, .{}) catch |err| switch (err) {
+            error.OutOfMemory => return err,
+            else => return false,
+        };
+        defer payload.deinit();
+        if (payload.value != .array) return false;
+        const args = payload.value.array.items;
+        if (args.len < 2 or args[0] != .string) return false;
+        const key = args[0].string;
+        if (std.mem.eql(u8, key, "Escape")) {
+            try close_overlays(e);
+            return true;
+        }
+        if (s.settings_open or s.actions_open or s.confirm_open) return false;
+        switch (terminal.shortcut(args) orelse return false) {
+            .processes => if (s.settings.shown[7]) {
+                if (e.tree.get(sid("proc"))) |processes| e.tree.scrollIntoView(processes, "start");
+                e.relaid = true;
+            },
+            .overview => if (e.tree.get(sid("body"))) |body| e.setScrollY(body, 0),
+        }
         return true;
     }
     if (std.mem.eql(u8, kind, "input") and id == sid("search")) {
@@ -1169,7 +1213,7 @@ fn toolbar_click(e: *ui.Engine, id: i64) !bool {
         try request_sample(e);
         return true;
     }
-    if (id == sid("update")) {
+    if (terminal.can_update and id == sid("update")) {
         switch (s.update_step) {
             .busy => {},
             .check => {
@@ -1359,4 +1403,68 @@ fn clean_model(buffer: []u8, value: []const u8) []const u8 {
         written += word.len;
     }
     return buffer[0..written];
+}
+
+test "a reused GPU row slot is bound to the process and adapter it shows" {
+    // The terminal's C code links against exports of its Zig shell.
+    if (oriel.options.tui) _ = &oriel.platform.impl.showWindow;
+    const Stub = struct {
+        fn measure(_: *anyopaque, _: *ui.Node, _: f32, size: *[2]f32) void {
+            size.* = .{ 0, 0 };
+        }
+    };
+    const saved = s;
+    defer s = saved;
+    s = .{ .gpu_view = true, .selected_len = 2 };
+    var ctx: u8 = 0;
+    // Rendering and binding rows use only the engine's tree.
+    var e: ui.Engine = undefined;
+    e.tree = .init(std.testing.allocator, &ctx, Stub.measure);
+    defer e.tree.deinit();
+    try Shell.prepare(&e.tree, 10000);
+    try GpuRow.prepare(&e.tree, gpu_row_template);
+    _ = try Shell.mount(&e.tree, root_id, 10000, &.{});
+    const scroll = e.tree.get(sid("proc-scroll")).?;
+    scroll.frame.h = 2 * row_height;
+
+    const gpus = [_]tm.GpuSample{ .{ .id = "0000:01:00.0", .name = "A" }, .{ .id = "0000:02:00.0", .name = "B" } };
+    var processes = [_]tm.GpuProcess{
+        .{ .pid = 7, .name = "same", .memory_bytes = 1, .kind = .compute },
+        .{ .pid = 8, .name = "same", .memory_bytes = 1, .kind = .compute },
+    };
+    s.selected_gpu[0] = .{ .gpu = &gpus[0], .process = &processes[0] };
+    s.selected_gpu[1] = .{ .gpu = &gpus[0], .process = &processes[1] };
+    try render_gpu_rows(&e);
+    const slot = gpu_rows_base;
+    const node = e.tree.get(slot).?;
+    const first = terminal_row_binding(&e, slot);
+    const second = terminal_row_binding(&e, slot + gpu_row_stride);
+    try std.testing.expect(first != 0 and second != 0 and first != second);
+
+    // New values for the same process keep its binding.
+    processes[0].memory_bytes = 2;
+    try render_gpu_rows(&e);
+    try std.testing.expectEqual(first, terminal_row_binding(&e, slot));
+
+    // A new order puts another process in the same node.
+    std.mem.swap(model.GpuProcessRow, &s.selected_gpu[0], &s.selected_gpu[1]);
+    try render_gpu_rows(&e);
+    try std.testing.expectEqual(node, e.tree.get(slot).?);
+    try std.testing.expectEqual(second, terminal_row_binding(&e, slot));
+    try std.testing.expectEqual(first, terminal_row_binding(&e, slot + gpu_row_stride));
+
+    // The same PID on another adapter is another row.
+    s.selected_gpu[0] = .{ .gpu = &gpus[1], .process = &processes[1] };
+    try render_gpu_rows(&e);
+    try std.testing.expect(terminal_row_binding(&e, slot) != second);
+
+    // Scrolling moves the second row into the first slot.
+    scroll.frame.h = row_height;
+    scroll.scroll_y = row_height;
+    try render_gpu_rows(&e);
+    try std.testing.expectEqual(first, terminal_row_binding(&e, slot));
+
+    // Nodes inside a row and slots past the end have no binding of their own.
+    try std.testing.expectEqual(0, terminal_row_binding(&e, slot + 1));
+    try std.testing.expectEqual(0, terminal_row_binding(&e, slot + gpu_row_stride));
 }

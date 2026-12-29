@@ -13,3 +13,5 @@ site/content/.smd.ziggy-schema
 public/
 .zig-cache/
 node_modules/
+# Python test bytecode
+__pycache__/

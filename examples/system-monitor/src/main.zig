@@ -3,6 +3,7 @@ const builtin = @import("builtin");
 const oriel = @import("oriel");
 const app = @import("oriel_app");
 const sampler_mod = @import("sampler.zig");
+const terminal = @import("monitor_terminal.zig");
 const tm = @import("telemetry.zig");
 const updates = @import("updates.zig");
 
@@ -103,6 +104,10 @@ pub const Commands = struct {
 
 pub const Events = updates.Events;
 
+test {
+    if (oriel.options.zig_ui) _ = @import("oriel_monitor.zig");
+}
+
 pub fn main(init: std.process.Init) !u8 {
     const status = try run(init);
     if (comptime oriel.options.heap_leak_check) try oriel.checkHeapLeaks();
@@ -121,6 +126,7 @@ fn run(init: std.process.Init) !u8 {
 
     return oriel.main(init, .{ .commands = Commands, .events = Events }, .{
         .app = app.build,
+        .command_workers = terminal.command_workers,
         .window = .{ .title = "Oriel System Monitor", .width = 1280, .height = 900, .min_width = 860, .min_height = 540 },
     });
 }

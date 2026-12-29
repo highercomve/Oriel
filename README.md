@@ -19,6 +19,7 @@ updates are signed, and every platform gets its packages. The optional
 [native renderer](docs/native-renderer.md) runs the same frontend without
 a WebView, or compiled `.oriel` views with no JavaScript at all. Coming
 from Electron or Tauri? See [how Oriel compares](docs/comparison.md).
+Run compiled views in a terminal with the [terminal presenter](docs/terminal-presenter.md).
 The website, with the documentation and search, is
 [oriel.foreachdeveloper.com](https://oriel.foreachdeveloper.com).
 

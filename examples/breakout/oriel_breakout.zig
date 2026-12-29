@@ -70,7 +70,7 @@ var s: struct {
 
 pub fn configure(io: std.Io) void {
     s.io = io;
-    ui.configure(.{ .boot = boot, .event = event, .resized = resized, .shutdown = shutdown });
+    ui.configure(.{ .boot = boot, .event = event, .terminal_hold_keys = &.{ "ArrowLeft", "ArrowRight" }, .resized = resized, .shutdown = shutdown });
 }
 
 fn nowMs() f64 {

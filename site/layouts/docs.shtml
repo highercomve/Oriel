@@ -65,6 +65,7 @@
 				<a href="$site.page('docs/updater').link()">Updater</a>
 				<h4>Native UI</h4>
 				<a href="$site.page('docs/native-renderer').link()">Native renderer</a>
+				<a href="$site.page('docs/terminal-presenter').link()">Terminal presenter</a>
 				<a href="$site.page('docs/native-ui-reference').link()">Native UI reference</a>
 				<a href="$site.page('docs/oriel-ui-reference').link()">Oriel UI reference</a>
 				<a href="$site.page('docs/drag-and-drop').link()">Drag and drop</a>

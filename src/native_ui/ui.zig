@@ -590,9 +590,11 @@ fn setVisibleIn(t: *tree.Tree, n: *tree.Node, on: bool, depth: usize) !void {
 
 /// Uses the existing platform command pool. Arguments are copied by the
 /// backend before returning; completion retains request identity and status.
+/// If this returns an error, the request has no completion callback.
 pub fn invoke(e: *Engine, id: u32, command: []const u8, args: anytype) !void {
     const json = try std.json.Stringify.valueAlloc(e.gpa, args, .{});
     defer e.gpa.free(json);
+    if (e.backend.try_invoke) |invoke_command| return invoke_command(e.backend.ctx, e, id, command, json);
     e.backend.invoke(e.backend.ctx, e, id, command, json);
 }
 

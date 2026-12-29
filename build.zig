@@ -90,6 +90,7 @@ const Features = struct {
     /// docs/native-renderer.md
     native_ui: bool,
     zig_ui: bool,
+    tui: bool,
     /// The phone's own model (`oriel.system_ai`): Gemini Nano through ML Kit
     /// on Android, Apple Foundation Models on iOS 26+. Android and iOS only.
     system_ai: bool,
@@ -101,13 +102,21 @@ const Features = struct {
     /// (`zig build check -Dtarget=aarch64-ios -Dtray=true`) is it an error:
     /// someone asked for something impossible.
     fn fromOptions(b: *std.Build, target: std.Build.ResolvedTarget) Features {
+        @setEvalBranchQuota(5000);
         const platform = module_table.platformOf(&target.result);
         // The root builder's options come from the command line; a
         // dependency's come from the app's b.dependency("oriel", .{...}).
         const command_line = b.dep_prefix.len == 0;
+        const tui = b.option(bool, "tui", "Present compiled .oriel views in a terminal") orelse false;
+        if (tui and platform != .linux and platform != .macos and platform != .windows)
+            fatal("-Dtui requires a Linux, macOS, or Windows desktop target", .{});
         var f: Features = undefined;
         var missing: std.ArrayList(u8) = .empty;
         inline for (@typeInfo(Features).@"struct".fields) |field| {
+            if (comptime std.mem.eql(u8, field.name, "tui")) {
+                f.tui = tui;
+                continue;
+            }
             // Every module and plugin builds for Linux, Windows and macOS;
             // the native dependencies and deep_link are opt-in everywhere.
             const opt_in = comptime (std.mem.eql(u8, field.name, "sqlite_vec") or
@@ -132,12 +141,18 @@ const Features = struct {
                 if (command_line) fatal("-D" ++ field.name ++ " is not available on {s} (docs/modules.md, \"Availability\")", .{@tagName(platform)});
                 missing.print(b.allocator, "{s}{s}", .{ if (missing.items.len > 0) ", " else "", field.name }) catch @panic("OOM");
             }
-            @field(f, field.name) = supported and (opt orelse (!opt_in and !(android_opt_in and platform == .android)));
+            const terminal_supported = comptime module_table.terminalSupported(field.name);
+            if (tui and !terminal_supported and supported and opt == true) {
+                if (command_line) fatal("-D" ++ field.name ++ " is unavailable with -Dtui=true", .{});
+                std.log.warn("oriel: -Dtui disables explicitly requested module {s}", .{field.name});
+            }
+            @field(f, field.name) = supported and (!tui or terminal_supported) and (opt orelse (!opt_in and !(android_opt_in and platform == .android)));
         }
         // One line, and only with --verbose: an unguarded use is a build
         // error naming the module anyway.
         if (missing.items.len > 0 and b.verbose) std.log.info("oriel: not available on {s}, so oriel.<module>.available = false: {s}", .{ @tagName(platform), missing.items });
 
+        f.zig_ui = f.zig_ui or tui;
         f.native_ui = f.native_ui or f.zig_ui;
         // The player goes over a WebView window (and the page's
         // oriel.video): the native renderer has neither. Its own <video>
@@ -886,7 +901,19 @@ fn addOrielModule(
     // gtk4-layer-shell (-Dlayer_shell) isn't linked: it's loaded at runtime
     // when installed (src/platform/linux/overlay.zig, preloadLayerShell), so
     // the app also runs where it isn't packaged (Ubuntu 24.04).
-    if (is_linux) {
+    if (features.tui) {
+        oriel.addCSourceFile(.{ .file = b.path("src/platform/terminal/tty.c"), .flags = &.{ "-Wall", "-Wextra", "-Werror" } });
+        if (is_linux) {
+            // The shared paths, store and logger use GLib on Linux.
+            if (b.lazyDependency("gobject", .{ .target = target, .optimize = optimize })) |gobject|
+                oriel.addImport("glib", gobject.module("glib2"));
+        }
+        if (target.result.os.tag == .windows) {
+            oriel.linkSystemLibrary("ws2_32", .{});
+            oriel.linkSystemLibrary("advapi32", .{});
+            oriel.linkSystemLibrary("shell32", .{});
+        }
+    } else if (is_linux) {
         // Lazy: only desktop Linux needs the GNOME bindings, so Android,
         // macOS and Windows builds don't fetch them.
         if (b.lazyDependency("gobject", .{ .target = target, .optimize = optimize })) |gobject| {
@@ -1595,6 +1622,7 @@ fn capabilityDeclared(options: AppOptions, comptime capability: []const u8) bool
 /// module one of them turns on is on for all of them.
 fn appPermissions(oriel_dep: *std.Build.Dependency, options: AppOptions) Permissions {
     const ob = orielBuild(oriel_dep);
+    if (ob.features.tui) return .{};
     inline for (capability_modules) |cm| {
         if (comptime cm.enables and @hasField(Features, cm.module)) followCapability(oriel_dep, ob, options, cm);
     }
@@ -2031,11 +2059,13 @@ pub fn addApp(b: *std.Build, oriel_dep: *std.Build.Dependency, options: AppOptio
     // so its dev build embeds the frontend as the production one does, starts
     // no server, and exists whether or not `frontend.dev` is set: it is the
     // build that carries the dev agent (docs/agent.md).
-    const native_dev = dependencyFlag(oriel_dep, "native_ui");
+    const native_dev = dependencyFlag(oriel_dep, "native_ui") and !dependencyFlag(oriel_dep, "tui");
     const dev_settings: ?Frontend.Dev = if (native_dev)
         Frontend.Dev{ .url = if (fe.dev) |d| d.url else (Frontend.Dev{}).url, .command = &.{} }
+    else if (!dependencyFlag(oriel_dep, "tui"))
+        fe.dev
     else
-        fe.dev;
+        null;
     // Most of a Debug rebuild is LLVM writing debug info: without it an
     // edit rebuilds in well under the time, but crashes print no
     // symbolized stack traces.
@@ -2045,7 +2075,7 @@ pub fn addApp(b: *std.Build, oriel_dep: *std.Build.Dependency, options: AppOptio
         true;
     // What `frontend.types_from = .dev_exe` runs: the web view's dev build
     // (no assets), or for a native app, one made just for the types.
-    const types_exe: ?*std.Build.Step.Compile = if (fe.dev != null and (!native_dev or (fe.types_path != null and fe.types_from == .dev_exe)))
+    const types_exe: ?*std.Build.Step.Compile = if (fe.dev != null and dev_settings != null and (!native_dev or (fe.types_path != null and fe.types_from == .dev_exe)))
         addDevExe(b, oriel_dep, options, target, dev_optimize, dev_settings.?, dev_debug_info, fe_dir, url_schemes, permissions, app_icon, null, if (native_dev) "types" else "dev")
     else
         null;
@@ -2154,6 +2184,7 @@ pub fn addApp(b: *std.Build, oriel_dep: *std.Build.Dependency, options: AppOptio
     }
 
     const run = b.addRunArtifact(exe);
+    if (dependencyFlag(oriel_dep, "tui")) run.stdio = .inherit;
     run.step.dependOn(b.getInstallStep());
     if (b.args) |args| run.addArgs(args);
     @import("build/package.zig").getOrCreateStep(b, "run", "Run the production build").dependOn(&run.step);
@@ -2215,7 +2246,7 @@ pub fn addApp(b: *std.Build, oriel_dep: *std.Build.Dependency, options: AppOptio
     // comptime, so it must be a real one).
     const check_dev = fe.dev orelse Frontend.Dev{};
     const check_cfg = b.addOptions();
-    check_cfg.addOption(bool, "is_dev", true);
+    check_cfg.addOption(bool, "is_dev", !dependencyFlag(oriel_dep, "tui"));
     check_cfg.addOption([]const u8, "dev_url", check_dev.url);
     check_cfg.addOption([]const []const u8, "dev_command", check_dev.command);
     check_cfg.addOption([]const u8, "frontend_dir", fe_dir);
@@ -3426,7 +3457,10 @@ fn addExe(
     });
     for (include_paths) |p| exe.root_module.addIncludePath(p);
     if (target.result.os.tag == .windows) {
-        exe.subsystem = .Windows;
+        const tui = for (oriel_builds.items) |entry| {
+            if (entry.module == oriel) break entry.features.tui;
+        } else false;
+        exe.subsystem = if (tui) .Console else .Windows;
     }
     return exe;
 }

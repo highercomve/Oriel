@@ -317,6 +317,7 @@ pub fn stopFrames(window: *App.Window, ctx: anytype) void {
 /// The native renderer's engine of `window`, or null (a WebView window).
 fn engineOf(window: *App.Window) ?*Engine {
     const h = window.handle;
+    if (@import("build_options").tui) return h.surface.engine;
     return switch (target.os) {
         .linux, .windows => @ptrCast(@alignCast(h.native orelse return null)),
         .macos => blk: {

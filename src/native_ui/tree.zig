@@ -10,7 +10,7 @@ pub const yg = @cImport({
     @cInclude("yoga/Yoga.h");
 });
 
-const log = std.log.scoped(.native_ui);
+const log = @import("../core/log.zig").presenterScoped(.native_ui);
 const prof = @import("prof.zig");
 
 /// button and check: native push buttons and checkboxes/radios, sent only to a
@@ -1425,6 +1425,8 @@ pub const PaintIter = struct {
 
 pub const Node = struct {
     id: i64,
+    /// Changes when a node ID is destroyed and reused.
+    instance: u64 = 0,
     kind: Kind,
     yn: yg.YGNodeRef,
     parent: ?*Node = null,
@@ -1751,6 +1753,7 @@ pub const Tree = struct {
     /// side by side, a freed one is the next one made, and a slab whose
     /// items are all freed goes back to the allocator.
     node_pool: SlabPool(Node) = .{},
+    next_instance: u64 = 0,
     text_pool: SlabPool(TextOverride) = .{},
     root: ?*Node = null,
     config: yg.YGConfigRef,
@@ -2543,6 +2546,8 @@ pub const Tree = struct {
         };
         @memcpy(std.mem.asBytes(n), std.mem.asBytes(&blank));
         n.id = id;
+        t.next_instance += 1;
+        n.instance = t.next_instance;
         n.kind = kind;
         n.yn = yg.YGNodeNewWithConfig(t.config);
         n.arena = .init(t.gpa);

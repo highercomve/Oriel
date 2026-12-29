@@ -8,9 +8,12 @@ pub fn build(b: *std.Build) void {
     const target = oriel.resolveTarget(b, b.standardTargetOptions(.{}));
     const optimize = b.standardOptimizeOption(.{});
     const Renderer = enum { webview, native, oriel };
-    const renderer = b.option(Renderer, "renderer", "Renderer: webview, native, or oriel (.oriel views)") orelse .webview;
+    const tui = b.option(bool, "tui", "Run the compiled .oriel view in a terminal") orelse false;
+    const selected = b.option(Renderer, "renderer", "Renderer: webview, native, or oriel (.oriel views)") orelse .webview;
+    const renderer: Renderer = if (tui) .oriel else selected;
     const dep = b.dependency("oriel", .{
         .target = target,
+        .tui = tui,
         .optimize = optimize,
         .checked_heap = b.option(bool, "checked_heap", "zigward, which finds memory misuse, as oriel.gpa (Oriel's default: on, except on Android)"),
         .native_ui = renderer != .webview,

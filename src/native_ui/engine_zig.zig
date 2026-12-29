@@ -1,5 +1,6 @@
 //! Native tree and platform lifecycle driven by Zig, without QuickJS/DOM.
 const std = @import("std");
+const app_log = @import("../core/log.zig");
 const internal = @import("../core/internal.zig");
 pub const Tree = @import("tree.zig").Tree;
 pub const Node = @import("tree.zig").Node;
@@ -10,7 +11,7 @@ const interaction = @import("interaction.zig");
 pub const Backend = @import("backend.zig").Backend(Engine);
 pub const FontSpec = @import("backend.zig").FontSpec;
 const core = @import("engine_core.zig");
-const log = std.log.scoped(.zig_ui);
+const log = app_log.presenterScoped(.zig_ui);
 const registry = core.Registry(Engine);
 
 pub const Driver = struct {
@@ -21,6 +22,14 @@ pub const Driver = struct {
     shutdown: ?*const fn (*Engine) void = null,
     resolved: ?*const fn (*Engine, u32, bool, []const u8) anyerror!void = null,
     scrolled: ?*const fn (*Engine, i64) anyerror!void = null,
+    /// Stable action identity for reused terminal targets or their ancestors.
+    /// Return zero for unbound nodes. This lookup must be read-only.
+    /// Change its result when rebinding a node.
+    /// Without a nonzero identity along the target path, accessible labels
+    /// along that path act as a conservative fallback.
+    terminal_binding: ?*const fn (*const Engine, i64) u64 = null,
+    /// Keys for which a terminal synthesizes keyup after repeat input goes quiet.
+    terminal_hold_keys: []const []const u8 = &.{},
     /// A drag over the window or a drop (the native renderer's "drag"
     /// events: ["enter"|"over"|"leave"|"drop", x, y, allowed, ...]): the
     /// effect the app takes (copy 1, move 2, link 4; 0 refuses). A dropped

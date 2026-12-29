@@ -12,7 +12,7 @@ pub const Pressure = lifecycle.Pressure;
 pub const Handler = lifecycle.Handler;
 pub const subscribe = lifecycle.subscribe;
 
-const log = std.log.scoped(.lifecycle);
+const log = @import("../log.zig").presenterScoped(.lifecycle);
 
 /// The subscribers (`lifecycle.subscribe` adds to it).
 pub var table: Table(lifecycle.max_subscribers) = .{};

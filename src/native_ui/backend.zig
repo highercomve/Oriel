@@ -16,6 +16,9 @@ pub fn Backend(comptime Engine: type) type {
         add_timer: *const fn (ctx: *anyopaque, engine: *Engine, id: u32, ms: u32) void,
         /// Run a command; answer with `Engine.resolve(call_id, ...)` on the UI thread.
         invoke: *const fn (ctx: *anyopaque, engine: *Engine, call_id: u32, cmd: []const u8, args_json: []const u8) void,
+        /// Optional admission path. An error means the request was not queued
+        /// and no resolve callback will be delivered for its ID.
+        try_invoke: ?*const fn (ctx: *anyopaque, engine: *Engine, call_id: u32, cmd: []const u8, args_json: []const u8) anyerror!void = null,
         /// Give a field the keyboard focus.
         focus: *const fn (ctx: *anyopaque, node: *Node) void,
         /// Optional: a text field's selection, start and end in UTF-16 units

@@ -46,7 +46,7 @@ pub const marker = @import("agent_marker.zig").marker;
 
 /// The agent runs in development builds on Linux and macOS desktops.
 pub fn enabled(comptime config: App.Config) bool {
-    return config.app.dev != null and (target.is_desktop_linux or builtin.os.tag == .macos);
+    return !build_opts.tui and config.app.dev != null and (target.is_desktop_linux or builtin.os.tag == .macos);
 }
 
 /// Methods `agent_runtime.js` runs in the page.

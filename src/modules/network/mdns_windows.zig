@@ -30,7 +30,7 @@ const std = @import("std");
 const heap = @import("../../core/heap.zig");
 const mdns = @import("mdns.zig");
 const win32 = @import("../../platform/windows/win32.zig");
-const ShellMod = @import("../../platform/windows/Shell.zig");
+const Mutex = @import("../../platform/platform.zig").Mutex;
 
 const log = std.log.scoped(.mdns);
 const gpa = heap.gpa;
@@ -183,13 +183,13 @@ const max_resolves = 64;
 const max_names = 256;
 const max_addresses = 16;
 
-var table_mutex: ShellMod.Mutex = .{};
+var table_mutex: Mutex = Mutex.init();
 var regs: [mdns.max_handles]RegSlot = @splat(.{});
 var browsers: [mdns.max_handles]BrowseSlot = @splat(.{});
 var next_id: u32 = 1;
 
 /// One handler call at a time, across browsers.
-var call_mutex: ShellMod.Mutex = .{};
+var call_mutex: Mutex = Mutex.init();
 /// The thread running a handler (0: none): `stopBrowse` from inside a
 /// handler mustn't wait for itself.
 var handler_tid: std.atomic.Value(DWORD) = .init(0);

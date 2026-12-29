@@ -4,6 +4,15 @@ Notable changes in Oriel releases.
 
 ## [Unreleased]
 
+## [0.23.0] — 2026-12-28
+
+### Added
+
+- A terminal presenter for compiled `.oriel` views. Build System Monitor,
+  Breakout, or Render Bench with `-Dtui=true` for interactive terminal use.
+  See the [terminal presenter guide](docs/terminal-presenter.md).
+
+
 ### Changed
 
 - [zigward](https://github.com/highercomve/zigward) 0.2.1 (was 0.2.0). Its

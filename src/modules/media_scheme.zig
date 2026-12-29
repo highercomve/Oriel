@@ -27,7 +27,7 @@ pub const clearSource = if (@hasDecl(impl, "clearSource")) impl.clearSource else
 pub const handle = if (@hasDecl(impl, "handle")) impl.handle else {};
 pub const base_url: []const u8 = if (@hasDecl(impl, "base_url")) impl.base_url else "app://app/media/";
 
-pub const impl = switch (target.os) {
+pub const impl = if (@import("build_options").tui) no_webview else switch (target.os) {
     // -Dnative_ui draws pages without a WebView: there is no URI scheme to
     // serve, and WebKitGTK isn't linked (the HTTP media server still works).
     .linux => if (@import("build_options").native_ui) no_webview else @import("media_scheme/linux.zig"),

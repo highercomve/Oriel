@@ -163,7 +163,7 @@ pub fn NativeEngines(comptime Engine: type, comptime enabled: bool, comptime eva
             if (!enabled) return;
             const e: *Engine = @ptrCast(@alignCast(win.handle.native orelse return));
             self.items.append(self.allocator, .{ .engine = e, .serial = e.serial }) catch {
-                std.log.err("native engine broadcast failed: out of memory", .{});
+                @import("log.zig").presenterScoped(.default).err("native engine broadcast failed: out of memory", .{});
             };
         }
         pub fn alive(e: *Engine, serial: u64) bool {

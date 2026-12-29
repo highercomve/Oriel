@@ -5,6 +5,7 @@ const ui = oriel.ui;
 const model = @import("monitor_model.zig");
 const tm = @import("telemetry.zig");
 const fmt = @import("monitor_format.zig");
+const terminal = @import("monitor_terminal.zig");
 const rgb = oriel.canvas.rgb;
 const Size = struct { w: f32, h: f32 };
 const sans = "-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif";
@@ -104,10 +105,11 @@ pub fn gpu(e: *ui.Engine, p: *ui.Program, id: i64, h: *const model.GpuHistory) !
 }
 
 pub fn legend(e: *ui.Engine, p: *ui.Program, id: i64, c: tm.CpuInfo) !void {
-    _ = start(e, p, id, 0x161b22) orelse return;
+    const size = start(e, p, id, 0x161b22) orelse return;
     const names = [_][]const u8{ "user", "system", "iowait" };
     const values = [_]f64{ c.user_percent, c.system_percent, c.iowait_percent orelse 0 };
     const colors = [_]u24{ 0x39c5bb, 0x58a6ff, 0xd29922 };
+    if (try terminal.cpu_legend(p, size.w, &names, &values, &colors)) return finish(e, p, id);
     for (names, values, colors, 0..) |name, value, color, i| {
         const x = @as(f32, @floatFromInt(i)) * 124;
         var b: [64]u8 = undefined;
@@ -156,7 +158,7 @@ pub fn memory(e: *ui.Engine, p: *ui.Program, id: i64, m: tm.MemInfo) !void {
     const values = [_]u64{ m.used_bytes, m.available_bytes, m.cached_bytes, m.free_bytes, m.swap_used_bytes };
     const colors = [_]u24{ 0x58a6ff, 0x39c5bb, 0xa371f7, 0x3fb950, 0xd29922 };
     for (names, values, colors, 0..) |name, value, color, i| {
-        const y = @as(f32, @floatFromInt(i)) * 35;
+        const y = @as(f32, @floatFromInt(i)) * terminal.memory_row_height;
         var b: [96]u8 = undefined;
         var amount: [40]u8 = undefined;
         var total_b: [40]u8 = undefined;
