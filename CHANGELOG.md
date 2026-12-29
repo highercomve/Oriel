@@ -4,8 +4,12 @@ Notable changes in Oriel releases.
 
 ## [Unreleased]
 
+## [0.23.4] — 2026-12-29
+
 - The Apple Silicon System Monitor archive includes `osm` for the terminal,
   `osm --gui` for the desktop, and an installer for both.
+- The macOS terminal build now finds its Xcode SDK frameworks, and CI links
+  the native executable to catch regressions.
 
 ## [0.23.3] — 2026-12-28
 

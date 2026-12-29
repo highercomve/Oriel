@@ -13,7 +13,7 @@ Download the portable System Monitor archive for your platform from the
 [Oriel release page](https://github.com/highercomve/Oriel/releases/latest).
 Choose the asset ending in `portable-linux-x86_64.tar.gz` on x86-64 Linux or
 `portable-macos-arm64.tar.gz` on an Apple Silicon Mac.
-The Apple Silicon archive starts with the release after v0.23.3.
+The Apple Silicon archive is available starting with v0.23.4.
 Extract it and run `./install.sh` from the extracted directory. The installer
 puts `osm` in `~/.local/bin` without `sudo`. On macOS it also installs
 Oriel System Monitor in `~/Applications`.
