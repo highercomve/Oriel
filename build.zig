@@ -903,6 +903,12 @@ fn addOrielModule(
     // the app also runs where it isn't packaged (Ubuntu 24.04).
     if (features.tui) {
         oriel.addCSourceFile(.{ .file = b.path("src/platform/terminal/tty.c"), .flags = &.{ "-Wall", "-Wextra", "-Werror" } });
+        if (target.result.os.tag == .macos) {
+            // Native UI still links CoreGraphics, CoreText and ImageIO for this build.
+            if (macos_build.sdk(b)) |sdk| {
+                oriel.addSystemFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "System/Library/Frameworks" }) });
+            }
+        }
         if (is_linux) {
             // The shared paths, store and logger use GLib on Linux.
             if (b.lazyDependency("gobject", .{ .target = target, .optimize = optimize })) |gobject|

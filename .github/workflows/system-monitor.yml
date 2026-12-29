@@ -242,6 +242,8 @@ jobs:
         run: zig test src/sampler_macos.zig -OReleaseSafe
       - name: Model tests and Zigward sampler leak check
         run: zig build test -Dheap_leak_check -Doptimize=ReleaseSafe
+      - name: Terminal presenter build (ReleaseFast)
+        run: zig build -Dtui=true -Doptimize=ReleaseFast --prefix zig-out-tui --summary all
       - name: Native renderer build (for its update files)
         run: zig build -Drenderer=native -Doptimize=ReleaseSafe -p zig-out-native --summary all
       - name: Build (the Oriel renderer, the default)
