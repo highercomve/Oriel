@@ -4,6 +4,11 @@ Notable changes in Oriel releases.
 
 ## [Unreleased]
 
+## [0.23.5] — 2026-12-29
+
+- Free the Linux overlay state list when the last overlay window closes.
+  This fixes the retained allocation reported by Zigward at shutdown.
+
 ## [0.23.4] — 2026-12-29
 
 - The Apple Silicon System Monitor archive includes `osm` for the terminal,
