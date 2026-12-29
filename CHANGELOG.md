@@ -4,6 +4,14 @@ Notable changes in Oriel releases.
 
 ## [Unreleased]
 
+## [0.23.3] — 2026-12-28
+
+- The portable Linux System Monitor includes a terminal and desktop launcher.
+  Run `./install.sh`, then `osm` or `osm --gui`.
+- Make terminal input regression tests independent of the runner's dashboard
+  height by exercising the process shortcut with a shorter viewport and a
+  deliberately full output queue.
+
 ## [0.23.2] — 2026-12-28
 
 ### Added

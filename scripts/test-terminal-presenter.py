@@ -189,10 +189,6 @@ def send(master, data, timeout=4):
     fcntl.fcntl(master, fcntl.F_SETFL, flags)
 
 
-def pending(master):
-    return struct.unpack("I", fcntl.ioctl(master, termios.FIONREAD, struct.pack("I", 0)))[0]
-
-
 def test_typed_quit_behind_full_staging(binary):
     # Cover both growth beyond the initial 4 KiB and yielding at the 1 MiB
     # ceiling. The terminal never drains the blocked output in either case.
@@ -206,10 +202,10 @@ def test_typed_quit_behind_full_staging(binary):
 
 
 def test_stalled_input_kept_in_order(binary):
-    with monitor(binary, 300, 120) as (child, master, slave, original):
-        read_until(child, master, b"Live")
-        time.sleep(1.5)
-        assert pending(master) > 0, "no frame was waiting; the stall did not happen"
+    # Keep the process tabs below the fold even on hosts with small dashboards.
+    with monitor(binary, 300, 24) as (child, master, slave, original):
+        assert b"All processes" not in read_until(child, master, b"Live")
+        fill_output(slave)
         # A long ignored paste and then a key, all read after the stall.
         send(master, b"\x1f" * 5000 + b"p")
         read_until(child, master, b"All processes")
@@ -261,8 +257,9 @@ def test_held_click(binary):
 
 
 def test_slow_reader_recovers(binary):
-    with monitor(binary, 300, 120) as (child, master, slave, original):
-        read_until(child, master, b"Live")
+    with monitor(binary, 300, 24) as (child, master, slave, original):
+        assert b"All processes" not in read_until(child, master, b"Live")
+        fill_output(slave)
         os.write(master, b"p")
         time.sleep(3)
         assert child.poll() is None

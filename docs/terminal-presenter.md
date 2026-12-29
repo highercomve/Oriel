@@ -11,7 +11,7 @@ true color, keyboard, mouse, and current size.
 
 On x86-64 Linux, download the System Monitor `portable-linux-x86_64.tar.gz` archive from the
 [Oriel release page](https://github.com/highercomve/Oriel/releases/latest).
-Starting with v0.23.2, extract it and run `./install.sh` from the extracted
+Starting with v0.23.3, extract it and run `./install.sh` from the extracted
 directory. The installer puts `osm` in `~/.local/bin` without `sudo`.
 
 ```sh
