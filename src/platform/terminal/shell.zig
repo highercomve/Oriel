@@ -1699,6 +1699,8 @@ const TestTty = struct {
     fn block() void {
         const big: [1 << 12]u8 = @splat('x');
         while (oriel_tty_write(&big, big.len, 50) == .done) {}
+        // A large write may stall while the PTY can still accept a short sequence.
+        while (oriel_tty_write("x", 1, 50) == .done) {}
     }
     /// The terminal as it was before `start`.
     fn end() void {

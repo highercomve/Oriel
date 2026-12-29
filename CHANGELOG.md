@@ -4,6 +4,13 @@ Notable changes in Oriel releases.
 
 ## [Unreleased]
 
+## [0.23.1] — 2026-12-28
+
+### Fixed
+
+- Fill the terminal test fixture's output queue before checking interrupted
+  startup so release CI can publish the System Monitor terminal archive.
+
 ## [0.23.0] — 2026-12-28
 
 ### Added
