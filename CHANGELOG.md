@@ -4,6 +4,9 @@ Notable changes in Oriel releases.
 
 ## [Unreleased]
 
+- The Apple Silicon System Monitor archive includes `osm` for the terminal,
+  `osm --gui` for the desktop, and an installer for both.
+
 ## [0.23.3] — 2026-12-28
 
 - The portable Linux System Monitor includes a terminal and desktop launcher.

@@ -5,9 +5,9 @@
 # and the native one (its update files), and its packages, attached to the
 # run as artifacts for testing distribution:
 #
-#   Linux    .deb, .rpm, .AppImage (x86_64)
+#   Linux    .deb, .rpm, .AppImage and portable osm archive (x86_64)
 #   Windows  NSIS setup.exe, and the bare .exe in a zip (x86_64)
-#   macOS    .dmg with the .app (arm64; unsigned: right-click > Open)
+#   macOS    .dmg and portable osm archive (arm64, unsigned app)
 #
 # Run by hand (Actions > System monitor > Run workflow), or on a push that
 # touches the example, a renderer or the terminal presenter. On a v* tag the
@@ -17,7 +17,7 @@
 # (docs/terminal-presenter.md) in ReleaseFast, run by scripts/
 # test-terminal-presenter.py in pseudoterminals (start, quit, signals,
 # backpressure, click, terminal restoration), and type-checked for Windows
-# and macOS. On release tags the attach job bundles the Linux TUI and AppImage.
+# and macOS. The macOS job also links and packages its terminal build natively.
 name: System monitor
 
 on:
@@ -269,10 +269,51 @@ jobs:
           gzip -9c zig-out/bin/oriel-system-monitor > zig-out/update/aarch64-macos-oriel-exe.gz
           gzip -9c zig-out-native/bin/oriel-system-monitor > zig-out/update/aarch64-macos-native-exe.gz
           ls -la zig-out/update
+      - name: Bundle the macOS terminal and desktop monitor
+        run: |
+          bundle=$(mktemp -d)
+          smoke=$(mktemp -d)
+          trap 'rm -rf -- "$bundle" "$smoke"' EXIT
+          mkdir -p "$bundle/libexec"
+          tar -xzf zig-out/update/aarch64-macos-oriel.app.tar.gz -C "$bundle"
+          desktop='Oriel System Monitor.app'
+          mv "$bundle"/*.app "$bundle/libexec/$desktop"
+          terminal=zig-out-tui/bin/oriel-system-monitor
+          install -m 755 "$terminal" "$bundle/libexec/osm-tui"
+          install -m 755 osm "$bundle/osm"
+          install -m 755 install-macos.sh "$bundle/install.sh"
+          version=$(sed -n 's/^ *\.version = "\(.*\)",/\1/p' build.zig.zon)
+          archive="zig-out/package/oriel-system-monitor-$version-portable-macos-arm64.tar.gz"
+          COPYFILE_DISABLE=1 tar -czf "$archive" -C "$bundle" osm install.sh libexec
+          tar -xzf "$archive" -C "$smoke"
+          home="$smoke/test home"
+          HOME="$home" "$smoke/install.sh"
+          HOME="$home" "$smoke/install.sh"
+          app_payload="Contents/MacOS/oriel-system-monitor"
+          installed_terminal="$home/.local/lib/oriel-system-monitor/libexec/osm-tui"
+          cmp "$terminal" "$installed_terminal"
+          cmp "$bundle/libexec/$desktop/$app_payload" "$home/Applications/$desktop/$app_payload"
+          cat > "$installed_terminal" <<'EOF'
+          #!/bin/sh
+          printf 'tui: %s\n' "$1"
+          EOF
+          cat > "$smoke/open" <<'EOF'
+          #!/bin/sh
+          [ "$#" -eq 4 ] && [ "$1" = -a ] && [ "$3" = --args ] || exit 1
+          printf '%s\n%s\n' "$2" "$4"
+          EOF
+          chmod +x "$smoke/open"
+          export HOME="$home" PATH="$smoke:$PATH"
+          test "$("$home/.local/bin/osm" 'test arg')" = 'tui: test arg'
+          test "$("$home/.local/bin/osm" --gui 'test arg')" = "$(printf '%s\n%s\n' "$home/Applications/$desktop" 'test arg')"
+          extracted=$(cd "$smoke" && pwd -P)
+          test "$("$smoke/osm" --gui 'test arg')" = "$(printf '%s\n%s\n' "$extracted/libexec/$desktop" 'test arg')"
       - uses: actions/upload-artifact@v4
         with:
           name: system-monitor-macos-arm64
-          path: examples/system-monitor/zig-out/package/*.dmg
+          path: |
+            examples/system-monitor/zig-out/package/*.dmg
+            examples/system-monitor/zig-out/package/*-portable-macos-arm64.tar.gz
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
@@ -339,6 +380,7 @@ jobs:
       - name: Name by OS and arch, and checksum
         run: |
           cp artifacts/system-monitor-linux-x86_64/* up/
+          cp artifacts/system-monitor-macos-arm64/*-portable-macos-arm64.tar.gz up/
           for f in artifacts/system-monitor-macos-arm64/*.dmg; do
             b=$(basename "$f" .dmg); cp "$f" "up/$b-macos-arm64.dmg"
           done

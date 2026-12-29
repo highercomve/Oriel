@@ -7,6 +7,16 @@ libexec=$(dirname -- "$launcher")/libexec
 case ${1-} in
     --gui)
         shift
+        if [ "$(uname -s)" = Darwin ]; then
+            app="$libexec/Oriel System Monitor.app"
+            if [ ! -d "$app" ]; then
+                app="$HOME/Applications/Oriel System Monitor.app"
+            fi
+            if [ "$#" -gt 0 ]; then
+                exec open -a "$app" --args "$@"
+            fi
+            exec open -a "$app"
+        fi
         exec "$libexec/osm-gui.AppImage" "$@"
         ;;
     *)

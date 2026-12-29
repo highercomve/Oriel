@@ -9,10 +9,14 @@ The presenter uses the same Zig driver, view bindings, layout, and command
 handlers as Oriel's native windows. It uses the terminal's alternate screen,
 true color, keyboard, mouse, and current size.
 
-On x86-64 Linux, download the System Monitor `portable-linux-x86_64.tar.gz` archive from the
+Download the portable System Monitor archive for your platform from the
 [Oriel release page](https://github.com/highercomve/Oriel/releases/latest).
-Starting with v0.23.3, extract it and run `./install.sh` from the extracted
-directory. The installer puts `osm` in `~/.local/bin` without `sudo`.
+Choose the asset ending in `portable-linux-x86_64.tar.gz` on x86-64 Linux or
+`portable-macos-arm64.tar.gz` on an Apple Silicon Mac.
+The Apple Silicon archive starts with the release after v0.23.3.
+Extract it and run `./install.sh` from the extracted directory. The installer
+puts `osm` in `~/.local/bin` without `sudo`. On macOS it also installs
+Oriel System Monitor in `~/Applications`.
 
 ```sh
 osm        # Terminal monitor
@@ -21,8 +25,9 @@ osm --gui  # Desktop monitor
 
 If `~/.local/bin` is outside your `PATH`, use `~/.local/bin/osm`. You can
 also run `./osm` or `./osm --gui` directly from the extracted directory.
-The terminal monitor uses the system GLib libraries. The desktop monitor
-uses the same AppImage as the standalone desktop download.
+On Linux, the terminal monitor uses the system GLib libraries and the desktop
+monitor uses the same AppImage as the standalone desktop download. On macOS,
+`osm --gui` opens the bundled Oriel System Monitor app.
 
 Try the existing examples from the repository root:
 
