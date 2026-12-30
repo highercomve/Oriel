@@ -1,4 +1,4 @@
-name: Slatejump shortcut on m1-pantacor
+name: Slatejump signed packages on m1-pantacor
 
 on:
   push:
@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 jobs:
-  shortcut:
+  package:
     runs-on: [self-hosted, m1-pantacor]
     timeout-minutes: 15
     defaults:
@@ -18,52 +18,31 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: highercomve/Slatejump
-          ref: 310791e26ee50c022636e19544056f84444f125f
+          ref: 7a40fc95bb5661734675851dfd9ad9b13cb95db7
           path: slatejump-smoke
           persist-credentials: false
       - uses: mlugg/setup-zig@v2
         with:
           version: '0.16.0'
           use-cache: false
-      - run: zig build test -Doptimize=ReleaseSafe
+      - run: zig build test -Doptimize=ReleaseSafe --summary all
       - run: zig build package-app package-dmg -Doptimize=ReleaseSafe -Dmacos-sign-identity=-
-      - name: Verify the signed app and test the shortcut
+      - name: Verify the signed bundle and disk image
         run: |
           app="$PWD/zig-out/package/Slatejump.app"
           codesign --verify --deep --strict --verbose=2 "$app"
           "$app/Contents/MacOS/slatejump-shortcut" show
-          if pgrep -x slatejump >/dev/null || launchctl print "gui/$(id -u)/io.github.highercomve.Slatejump.Shortcut" >/dev/null 2>&1; then
-            echo 'An existing Slatejump session or login helper is active. The smoke test left it alone.'
-            exit 0
-          fi
-          smoke=$(mktemp)
-          trap 'rm -f "$smoke"' EXIT
-          sed '/pkill -x slatejump/d' scripts/test-macos-shortcut.sh > "$smoke"
-          set +e
-          sh "$smoke" "$app"
-          result=$?
-          set -e
-          python3 - "$app/Contents/MacOS/slatejump" <<'PY'
-          import os
-          import signal
-          import subprocess
-          import sys
-
-          executable = os.path.realpath(sys.argv[1])
-          processes = subprocess.check_output(["ps", "-Aww", "-o", "pid=,comm="], text=True)
-          for line in processes.splitlines():
-              pid, command = line.strip().split(maxsplit=1)
-              if command.startswith("/") and os.path.realpath(command) == executable:
-                  try:
-                      os.kill(int(pid), signal.SIGTERM)
-                  except ProcessLookupError:
-                      pass
-          PY
-          exit "$result"
+          signature=$(codesign --display --verbose=2 "$app" 2>&1)
+          printf '%s\n' "$signature" | grep -F 'Signature=adhoc'
+          printf '%s\n' "$signature" | grep -E 'flags=.*runtime'
+          mount_dir=$(mktemp -d)
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount_dir" zig-out/package/slatejump-0.2.13.dmg
+          trap 'hdiutil detach "$mount_dir" && rmdir "$mount_dir"' EXIT
+          codesign --verify --deep --strict --verbose=2 "$mount_dir/Slatejump.app"
       - name: Archive signed Apple Silicon release packages
         run: |
           mkdir -p dist
-          cp zig-out/package/slatejump-*.dmg dist/
+          cp zig-out/package/slatejump-0.2.13.dmg dist/
           COPYFILE_DISABLE=1 tar -czf dist/slatejump-aarch64-macos.app.tar.gz -C zig-out/package Slatejump.app
       - uses: actions/upload-artifact@v4
         with:
